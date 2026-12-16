@@ -36,6 +36,10 @@ export const ERROR_CODES = [
   'TRANSFER_PASSWORD',
   'BACKUP_INVALID',
   'PROFILES_ROOT_INVALID',
+  'CLOUD_NOT_CONFIGURED',
+  'CLOUD_AUTH_FAILED',
+  'CLOUD_SYNC_FAILED',
+  'CLOUD_DECRYPT_FAILED',
 ] as const
 export type ErrorCode = (typeof ERROR_CODES)[number]
 

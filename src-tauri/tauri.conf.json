@@ -1,0 +1,35 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Facet Browsers Antidetect",
+  "version": "0.1.1",
+  "identifier": "app.facet.desktop",
+  "mainBinaryName": "Facet",
+  "build": {
+    "devUrl": "http://localhost:5173",
+    "frontendDist": "../out/renderer"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "deb", "appimage"],
+    "icon": [
+      "../build/icon.png",
+      "../build/icon.ico"
+    ],
+    "resources": {
+      "../resources/facet-extension": "facet-extension"
+    },
+    "windows": {
+      "nsis": {
+        "languages": ["PortugueseBR", "English", "Spanish"],
+        "displayLanguageSelector": false
+      }
+    }
+  }
+}

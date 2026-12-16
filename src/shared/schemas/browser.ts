@@ -36,3 +36,14 @@ export interface BrowsersInfo {
   defaultBrowser: BrowserKind
   browsers: BrowserInfo[]
 }
+
+export interface BrowserUpdateStatus {
+  installedVersion: string | null
+  latestVersion: string | null
+  updateAvailable: boolean
+  updating: boolean
+  progress: number | null
+  autoUpdate: boolean
+  lastCheckedAt: number | null
+  error: string | null
+}

@@ -408,7 +408,7 @@ export function filterProfileRows(rows: readonly ProfileRow[], filters: ProfileF
         row.proxy?.countryCode ?? '',
         countryName(row.proxy?.countryCode) ?? '',
         row.proxy?.name ?? '',
-        // "chrome", "opera", "android", "ios" encontram os perfis desse navegador ou sistema
+        // "ungoogled", "android", "ios" encontram os perfis desse navegador ou sistema
         BROWSER_NAMES[row.browser],
         row.os,
       ].join(' '),

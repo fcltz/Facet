@@ -14,6 +14,9 @@ export const INVOKE_CHANNELS = [
   'browser.validate',
   'browser.selectExecutable',
   'browser.openProfileFolder',
+  'browser.updateStatus',
+  'browser.checkUpdate',
+  'browser.installUpdate',
   'settings.get',
   'settings.update',
   'settings.getGeoIpToken',
@@ -86,6 +89,13 @@ export const INVOKE_CHANNELS = [
   'backup.openFolder',
   'backup.pickRestore',
   'backup.restore',
+  'cloud.getStatus',
+  'cloud.configure',
+  'cloud.test',
+  'cloud.listRemote',
+  'cloud.push',
+  'cloud.pull',
+  'cloud.deleteRemote',
 ] as const
 export type InvokeChannel = (typeof INVOKE_CHANNELS)[number]
 
@@ -104,6 +114,8 @@ export const EVENT_CHANNELS = [
   'jobs.progress',
   'cookies.applied',
   'browsers.changed',
+  'browser.updateProgress',
+  'cloud.changed',
 ] as const
 export type EventChannel = (typeof EVENT_CHANNELS)[number]
 

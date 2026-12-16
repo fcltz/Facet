@@ -1,8 +1,9 @@
-import { Ban, Download, FolderInput, Globe, Play, Square, Trash2, X } from 'lucide-react'
+import { Ban, CloudUpload, Download, FolderInput, Globe, Play, Square, Trash2, X } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@renderer/components/ui/button'
 import { Separator } from '@renderer/components/ui/separator'
+import { pushProfilesToCloud } from '@renderer/lib/cloud'
 import { useProfilesStore } from '@renderer/stores/profiles.store'
 import { useUiStore } from '@renderer/stores/ui.store'
 import { useSettingsStore } from '@renderer/stores/settings.store'
@@ -13,6 +14,7 @@ export function BulkActionsBar() {
   const selection = useProfilesStore((s) => s.selection)
   // Cada perfil abre no navegador dele: basta um disponível (os outros falham com o motivo).
   const available = useSettingsStore((s) => s.browsers.some((browser) => browser.available))
+  const cloudEnabled = useSettingsStore((s) => s.settings.cloud.enabled)
   const start = useProfilesStore((s) => s.start)
   const stop = useProfilesStore((s) => s.stop)
   const assignProxy = useProfilesStore((s) => s.assignProxy)
@@ -78,6 +80,17 @@ export function BulkActionsBar() {
           <Download />
           {t('bulk.export')}
         </Button>
+        {cloudEnabled && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => void pushProfilesToCloud(ids)}
+            data-testid="bulk-cloud-push"
+          >
+            <CloudUpload />
+            {t('bulk.syncCloud')}
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="sm"

@@ -21,19 +21,16 @@
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true,
     "paths": {
-      "@main/*": ["./src/main/*"],
-      "@shared/*": ["./src/shared/*"]
+      "@shared/*": ["./src/shared/*"],
+      "@renderer/*": ["./src/renderer/*"]
     }
   },
   "include": [
-    "electron.vite.config.ts",
-    "drizzle.config.ts",
+    "vite.config.ts",
     "vitest.config.ts",
     "playwright.config.ts",
     "playwright.docs.config.ts",
-    "src/main/**/*",
-    "src/preload/**/*",
     "src/shared/**/*",
-    "tests/**/*"
+    "tests/**/*.ts"
   ]
 }

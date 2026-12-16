@@ -32,7 +32,17 @@ import {
   browserPathSchema,
   type BrowserInfo,
   type BrowsersInfo,
+  type BrowserUpdateStatus,
 } from '../schemas/browser'
+import {
+  cloudConfigureSchema,
+  cloudDeleteRemoteSchema,
+  cloudIdsOptionalSchema,
+  type CloudStatus,
+  type CloudSyncResult,
+  type CloudTestResult,
+  type RemoteCloudProfile,
+} from '../schemas/cloud'
 import { idInputSchema, idsInputSchema, type BulkCountResult } from '../schemas/common'
 import {
   extensionAssignSchema,
@@ -130,6 +140,9 @@ export const ipcContract = {
   'browser.validate': channel<BrowserInfo>()(browserPathSchema),
   'browser.selectExecutable': channel<BrowserInfo | null>()(browserKindInputSchema),
   'browser.openProfileFolder': channel<void>()(idInputSchema),
+  'browser.updateStatus': channel<BrowserUpdateStatus>()(noInput),
+  'browser.checkUpdate': channel<BrowserUpdateStatus>()(noInput),
+  'browser.installUpdate': channel<BrowserUpdateStatus>()(noInput),
 
   'settings.get': channel<AppSettings>()(noInput),
   'settings.update': channel<AppSettings>()(settingsPatchSchema),
@@ -224,6 +237,14 @@ export const ipcContract = {
   'backup.pickRestore': channel<RestoreCandidate | null>()(noInput),
   /** Prepara a restauração e reinicia o app; ela é aplicada antes de abrir o banco. */
   'backup.restore': channel<void>()(restoreTokenSchema),
+
+  'cloud.getStatus': channel<CloudStatus>()(noInput),
+  'cloud.configure': channel<CloudStatus>()(cloudConfigureSchema),
+  'cloud.test': channel<CloudTestResult>()(noInput),
+  'cloud.listRemote': channel<RemoteCloudProfile[]>()(noInput),
+  'cloud.push': channel<CloudSyncResult>()(cloudIdsOptionalSchema),
+  'cloud.pull': channel<CloudSyncResult>()(cloudIdsOptionalSchema),
+  'cloud.deleteRemote': channel<BulkCountResult>()(cloudDeleteRemoteSchema),
 } satisfies Record<InvokeChannel, ChannelDef<z.ZodType, unknown>>
 
 export type IpcContract = typeof ipcContract

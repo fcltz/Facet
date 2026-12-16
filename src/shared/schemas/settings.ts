@@ -1,6 +1,7 @@
 import { z } from 'zod'
-import { BROWSER_KINDS, DEFAULT_BROWSER, GEOIP_PROVIDERS, LANGUAGES, THEMES } from '../constants'
+import { DEFAULT_BROWSER, GEOIP_PROVIDERS, LANGUAGES, THEMES } from '../constants'
 import { backupConfigSchema, backupStateSchema, DEFAULT_BACKUP_CONFIG, DEFAULT_BACKUP_STATE } from './backup'
+import { cloudSyncConfigSchema, DEFAULT_CLOUD_SYNC_CONFIG } from './cloud'
 import { jobIdSchema } from './jobs'
 import { browserKindSchema } from './common'
 import { isHttpUrl } from './proxy'
@@ -23,12 +24,9 @@ export const appSettingsSchema = z.object({
    * Executável escolhido para cada navegador; vazio = o que o Facet encontra sozinho (o Ungoogled
    * Chromium que vem com ele; os outros, pela instalação no sistema).
    */
-  browserPaths: z.object(
-    Object.fromEntries(BROWSER_KINDS.map((kind) => [kind, z.string().max(4096)])) as Record<
-      (typeof BROWSER_KINDS)[number],
-      z.ZodString
-    >,
-  ),
+  browserPaths: z.object({ ungoogled: z.string().max(4096) }),
+  browserAutoUpdate: z.boolean(),
+  cloud: cloudSyncConfigSchema,
   geoIpProvider: z.enum(GEOIP_PROVIDERS),
   /**
    * Fecha, ao abrir um perfil, as abas que as extensões abrem sozinhas (o Brave as trata
@@ -68,7 +66,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   sidebarCollapsed: false,
   profileTable: DEFAULT_PROFILE_TABLE,
   defaultBrowser: DEFAULT_BROWSER,
-  browserPaths: { ungoogled: '', chrome: '', brave: '', opera: '' },
+  browserPaths: { ungoogled: '' },
+  browserAutoUpdate: true,
+  cloud: DEFAULT_CLOUD_SYNC_CONFIG,
   geoIpProvider: 'auto',
   closeExtensionStartupTabs: true,
   startPage: 'https://browserscan.net/',

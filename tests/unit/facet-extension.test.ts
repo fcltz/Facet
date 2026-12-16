@@ -2,8 +2,17 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { extensionIdFromKeyBase64 } from '@main/extensions/ids'
 import { FACET_EXTENSION_ID, FACET_USAGE_HEADER, FACET_USAGE_URL } from '@shared/facet-extension'
+
+function extensionIdFromKeyBase64(keyBase64: string): string {
+  const digest = createHash('sha256').update(Buffer.from(keyBase64, 'base64')).digest()
+  let id = ''
+  for (let i = 0; i < 16; i++) {
+    const byte = digest[i]!
+    id += String.fromCharCode(97 + (byte >> 4), 97 + (byte & 0x0f))
+  }
+  return id
+}
 
 const root = path.resolve('resources/facet-extension')
 const read = (file: string): string => fs.readFileSync(path.join(root, file), 'utf8')

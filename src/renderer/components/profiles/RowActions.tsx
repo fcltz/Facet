@@ -1,5 +1,6 @@
 import {
   Ban,
+  CloudUpload,
   Copy,
   CopyPlus,
   Download,
@@ -21,9 +22,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@renderer/components/ui/dropdown-menu'
+import { pushProfilesToCloud } from '@renderer/lib/cloud'
 import { invoke, toastError } from '@renderer/lib/ipc'
 import { useProfilesStore, type ProfileRow } from '@renderer/stores/profiles.store'
 import { useProxiesStore } from '@renderer/stores/proxies.store'
+import { useSettingsStore } from '@renderer/stores/settings.store'
 import { useUiStore } from '@renderer/stores/ui.store'
 
 export function RowActions({ profile }: { profile: ProfileRow }) {
@@ -36,6 +39,7 @@ export function RowActions({ profile }: { profile: ProfileRow }) {
   const assignProxy = useProfilesStore((s) => s.assignProxy)
   const rotate = useProxiesStore((s) => s.rotate)
   const rotating = useProxiesStore((s) => (profile.proxy ? Boolean(s.rotating[profile.proxy.id]) : false))
+  const cloudEnabled = useSettingsStore((s) => s.settings.cloud.enabled)
 
   const copyId = async (): Promise<void> => {
     try {
@@ -73,6 +77,15 @@ export function RowActions({ profile }: { profile: ProfileRow }) {
           <Download />
           {t('bulk.export')}
         </DropdownMenuItem>
+        {cloudEnabled && (
+          <DropdownMenuItem
+            onSelect={() => void pushProfilesToCloud([profile.id])}
+            data-testid="menu-cloud-push"
+          >
+            <CloudUpload />
+            {t('profiles.menu.syncCloud')}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => openAssignProxy([profile.id])}>
           <Globe />

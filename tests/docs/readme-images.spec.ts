@@ -1,8 +1,9 @@
-import { mkdirSync, rmSync } from 'node:fs'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import Database from 'better-sqlite3'
-import { _electron as electron, expect, test } from '@playwright/test'
-import type { ElectronApplication, Page } from '@playwright/test'
+import { DatabaseSync } from 'node:sqlite'
+import { chromium, expect, test } from '@playwright/test'
+import type { Browser, BrowserContext, Page } from '@playwright/test'
 import type { BrowserKind } from '../../src/shared/constants'
 import type { InvokeChannel } from '../../src/shared/ipc/channels'
 import type { ChannelInput, ChannelOutput, FacetBridge } from '../../src/shared/ipc/contract'
@@ -248,7 +249,7 @@ const PROFILES: DemoProfile[] = [
     tags: ['marketplace'],
     proxy: 'li',
     os: 'macos',
-    browser: 'chrome',
+    browser: 'ungoogled',
     openedAgo: 3 * HOUR,
     opens: 41,
   },
@@ -258,7 +259,7 @@ const PROFILES: DemoProfile[] = [
     tags: ['marketplace', 'warmup'],
     proxy: 'rj',
     os: 'windows',
-    browser: 'brave',
+    browser: 'ungoogled',
     openedAgo: 26 * HOUR,
     opens: 12,
   },
@@ -278,7 +279,7 @@ const PROFILES: DemoProfile[] = [
     tags: ['priority'],
     proxy: 'ny',
     os: 'windows',
-    browser: 'chrome',
+    browser: 'ungoogled',
     openedAgo: 7 * HOUR,
     opens: 33,
   },
@@ -298,7 +299,7 @@ const PROFILES: DemoProfile[] = [
     tags: ['ads'],
     proxy: 'ny',
     os: 'macos',
-    browser: 'opera',
+    browser: 'ungoogled',
     openedAgo: 5 * HOUR,
     opens: 22,
   },
@@ -318,7 +319,7 @@ const PROFILES: DemoProfile[] = [
     tags: ['ads'],
     proxy: 'be',
     os: 'linux',
-    browser: 'brave',
+    browser: 'ungoogled',
     openedAgo: 3 * DAY,
     opens: 18,
   },
@@ -328,7 +329,7 @@ const PROFILES: DemoProfile[] = [
     tags: [],
     proxy: null,
     os: 'windows',
-    browser: 'chrome',
+    browser: 'ungoogled',
     openedAgo: 30 * HOUR,
     opens: 7,
   },
@@ -364,6 +365,28 @@ const PROFILES: DemoProfile[] = [
   },
 ]
 
+function facetTestServerBin(): string {
+  return resolve(
+    'target',
+    'debug',
+    process.platform === 'win32' ? 'facet-test-server.exe' : 'facet-test-server',
+  )
+}
+
+async function stopChild(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  await new Promise<void>((done) => {
+    const timer = setTimeout(() => {
+      if (child.exitCode === null) child.kill('SIGKILL')
+    }, 5000)
+    child.once('exit', () => {
+      clearTimeout(timer)
+      done()
+    })
+    child.kill('SIGTERM')
+  })
+}
+
 async function call<C extends InvokeChannel>(
   page: Page,
   channel: C,
@@ -378,31 +401,76 @@ async function call<C extends InvokeChannel>(
   return result.data as ChannelOutput<C>
 }
 
-async function launch(): Promise<{ app: ElectronApplication; page: Page }> {
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(
-      (entry): entry is [string, string] =>
-        entry[1] !== undefined && !['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL'].includes(entry[0]),
-    ),
-  )
-  const app = await electron.launch({
-    args: [resolve('.')],
-    // o tema segue o nativeTheme do Electron, como no uso normal
-    colorScheme: null,
-    env: { ...env, FACET_USER_DATA_DIR: USER_DATA, FACET_E2E_NO_RELAUNCH: '1' },
+interface DocsSession {
+  page: Page
+  close: () => Promise<void>
+}
+
+async function launch(sharedBrowser?: Browser, bundledBrowser = 'none'): Promise<DocsSession> {
+  const bin = facetTestServerBin()
+  const dist = resolve('out', 'renderer')
+  const child = spawn(bin, ['--port', '0', '--dist', dist, '--user-data', USER_DATA], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      FACET_TEST_SECRETS: '1',
+      FACET_TEST_BUNDLED_BROWSER: bundledBrowser,
+    },
   })
-  const page = await app.firstWindow()
-  await app.evaluate(({ BrowserWindow }, size) => {
-    const window = BrowserWindow.getAllWindows()[0]
-    window?.setContentSize(size.width, size.height)
-    window?.center()
-  }, SIZE)
+
+  let stderr = ''
+  let stdout = ''
+  child.stderr.on('data', (chunk: Buffer) => {
+    stderr += chunk.toString('utf8')
+  })
+
+  const url = await new Promise<string>((resolveUrl, rejectUrl) => {
+    const timeout = setTimeout(() => {
+      void stopChild(child)
+      rejectUrl(new Error(`Timeout aguardando facet-test-server.\nstdout:\n${stdout}\nstderr:\n${stderr}`))
+    }, 30_000)
+
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+      clearTimeout(timeout)
+      rejectUrl(
+        new Error(
+          `facet-test-server encerrou prematuramente (code=${code}, signal=${signal}).\nstdout:\n${stdout}\nstderr:\n${stderr}`,
+        ),
+      )
+    }
+
+    child.once('exit', onExit)
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString('utf8')
+      const match = /^FACET_TEST_SERVER_READY=(http:\/\/127\.0\.0\.1:\d+)$/m.exec(stdout)
+      if (match?.[1]) {
+        clearTimeout(timeout)
+        child.removeListener('exit', onExit)
+        resolveUrl(match[1])
+      }
+    })
+  })
+
+  const ownBrowser = !sharedBrowser
+  const browser = sharedBrowser ?? (await chromium.launch())
+  const context: BrowserContext = await browser.newContext({ viewport: SIZE })
+  const page = await context.newPage()
+  await page.goto(url, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('welcome').or(page.getByTestId('sidebar'))).toBeVisible()
   await expect
     .poll(() =>
       page.evaluate(() => [Reflect.get(globalThis, 'innerWidth'), Reflect.get(globalThis, 'innerHeight')]),
     )
     .toEqual([SIZE.width, SIZE.height])
-  return { app, page }
+
+  return {
+    page,
+    close: async () => {
+      await context.close().catch(() => undefined)
+      if (ownBrowser) await browser.close().catch(() => undefined)
+      await stopChild(child)
+    },
+  }
 }
 
 async function setTheme(page: Page, theme: Theme): Promise<void> {
@@ -427,7 +495,7 @@ const nav = (page: Page, destination: string) =>
 
 /** Grava o resultado da última verificação de cada proxy (os endereços fictícios não respondem). */
 function seedProxyChecks(ids: Record<ProxyKey, string>): void {
-  const db = new Database(join(USER_DATA, 'data', 'facet.sqlite'))
+  const db = new DatabaseSync(join(USER_DATA, 'data', 'facet.sqlite'))
   try {
     const update = db.prepare(
       `UPDATE proxies SET check_status = ?, checked_at = ?, latency_ms = ?, exit_ip = ?, country_code = ?,
@@ -459,9 +527,54 @@ function seedProxyChecks(ids: Record<ProxyKey, string>): void {
   }
 }
 
+/** Garante o cache de capacidades de um executável sintético para não exibir banner de navegador ausente. */
+function seedBrowserCache(): string {
+  const browserDir = join(WORK, 'ungoogled-chromium')
+  mkdirSync(browserDir, { recursive: true })
+  const exePath = join(browserDir, process.platform === 'win32' ? 'chrome.exe' : 'chrome')
+  writeFileSync(exePath, '#!/bin/sh\nexit 0\n')
+  const canonical = realpathSync(exePath)
+  const st = statSync(canonical, { bigint: true })
+  const fileSize = Number(st.size)
+  const mtimeMs = Number(st.mtimeNs / 1_000_000n)
+  const capabilities = {
+    engineMajor: 158,
+    product: 'Chrome/158.0.8127.92',
+    hostOs: process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux',
+    nativeUserAgent:
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
+    browser: 'ungoogled',
+    brands: [
+      { brand: 'Not.A/Brand', version: '24' },
+      { brand: 'Chromium', version: '158' },
+    ],
+    fullVersionList: [
+      { brand: 'Not.A/Brand', version: '24.0.0.0' },
+      { brand: 'Chromium', version: '158.0.8127.92' },
+    ],
+    uaSuffix: '',
+    nativeNoise: true,
+  }
+  const db = new DatabaseSync(join(USER_DATA, 'data', 'facet.sqlite'))
+  try {
+    db.prepare(
+      `INSERT INTO browser_capabilities_cache (executable_path, file_size, mtime_ms, capabilities_json, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(executable_path) DO UPDATE SET
+         file_size = excluded.file_size,
+         mtime_ms = excluded.mtime_ms,
+         capabilities_json = excluded.capabilities_json,
+         updated_at = excluded.updated_at`,
+    ).run(canonical, fileSize, mtimeMs, JSON.stringify(capabilities), Date.now())
+  } finally {
+    db.close()
+  }
+  return canonical
+}
+
 /** Histórico de uso de cada perfil (última abertura e quantas vezes abriu). */
 function seedProfileHistory(): void {
-  const db = new Database(join(USER_DATA, 'data', 'facet.sqlite'))
+  const db = new DatabaseSync(join(USER_DATA, 'data', 'facet.sqlite'))
   try {
     const update = db.prepare(
       'UPDATE profiles SET last_opened_at = ?, last_closed_at = ?, open_count = ? WHERE name = ?',
@@ -481,105 +594,114 @@ test('imagens do README com dados fictícios', async () => {
   mkdirSync(USER_DATA, { recursive: true })
   mkdirSync(OUTPUT, { recursive: true })
 
-  // 1ª abertura: boas-vindas; depois grupos, tags e proxies
-  let { app, page } = await launch()
-  await expect(page.getByTestId('welcome')).toBeVisible()
-  await call(page, 'settings.update', { language: 'pt-BR', startPage: '' })
-  await expect(page.getByTestId('welcome-language-pt-BR')).toHaveAttribute('aria-checked', 'true')
-  for (const theme of THEMES) {
-    await setTheme(page, theme)
-    await shoot(page, 'welcome', theme)
-  }
-  await call(page, 'settings.update', {
-    onboardingCompleted: true,
-    theme: 'light',
-    defaultBrowser: 'ungoogled',
-  })
-  await expect(page.getByTestId('sidebar')).toBeVisible()
-
-  const groups = {} as Record<GroupKey, string>
-  for (const [key, group] of Object.entries(GROUPS) as [GroupKey, (typeof GROUPS)[GroupKey]][])
-    groups[key] = (await call(page, 'groups.create', { name: group.name, color: group.color })).id
-  const tags = {} as Record<TagKey, string>
-  for (const [key, tag] of Object.entries(TAGS) as [TagKey, (typeof TAGS)[TagKey]][])
-    tags[key] = (await call(page, 'tags.create', { name: tag.name, color: tag.color })).id
-  const proxies = {} as Record<ProxyKey, string>
-  for (const [key, proxy] of Object.entries(PROXIES) as [ProxyKey, DemoProxy][]) {
-    const created = await call(page, 'proxies.create', {
-      name: proxy.name,
-      type: proxy.type,
-      host: proxy.host,
-      port: proxy.port,
-      username: proxy.username,
-      password: 'senha-de-demonstracao',
-      changeIpUrl: proxy.rotating ? `https://api.${proxy.host}/rotate?key=demo` : '',
-      notes: '',
+  const browser = await chromium.launch()
+  try {
+    // 1ª abertura: boas-vindas; depois grupos, tags e proxies
+    let session = await launch(browser)
+    let page = session.page
+    await expect(page.getByTestId('welcome')).toBeVisible()
+    await call(page, 'settings.update', { language: 'pt-BR', startPage: '' })
+    await expect(page.getByTestId('welcome-language-pt-BR')).toHaveAttribute('aria-checked', 'true')
+    for (const theme of THEMES) {
+      await setTheme(page, theme)
+      await shoot(page, 'welcome', theme)
+    }
+    await call(page, 'settings.update', {
+      onboardingCompleted: true,
+      theme: 'light',
+      defaultBrowser: 'ungoogled',
     })
-    proxies[key] = created.id
-  }
-  await app.close()
-  seedProxyChecks(proxies)
+    await expect(page.getByTestId('sidebar')).toBeVisible()
 
-  // perfis criados com os proxies já localizados: fuso, idioma e geolocalização acompanham o IP
-  ;({ app, page } = await launch())
-  await expect(page.getByTestId('sidebar')).toBeVisible()
-  for (const profile of PROFILES) {
-    const [created] = await call(page, 'profiles.bulkCreate', {
-      count: 1,
-      namePrefix: profile.name,
-      browser: profile.browser,
-      os: profile.os,
-      groupId: profile.group ? groups[profile.group] : null,
-      proxyId: profile.proxy ? proxies[profile.proxy] : null,
-      tagIds: profile.tags.map((tag) => tags[tag]),
-    })
-    await call(page, 'profiles.update', { id: created!.id, patch: { name: profile.name } })
-  }
-  await app.close()
-  seedProfileHistory()
+    const groups = {} as Record<GroupKey, string>
+    for (const [key, group] of Object.entries(GROUPS) as [GroupKey, (typeof GROUPS)[GroupKey]][])
+      groups[key] = (await call(page, 'groups.create', { name: group.name, color: group.color })).id
+    const tags = {} as Record<TagKey, string>
+    for (const [key, tag] of Object.entries(TAGS) as [TagKey, (typeof TAGS)[TagKey]][])
+      tags[key] = (await call(page, 'tags.create', { name: tag.name, color: tag.color })).id
+    const proxies = {} as Record<ProxyKey, string>
+    for (const [key, proxy] of Object.entries(PROXIES) as [ProxyKey, DemoProxy][]) {
+      const created = await call(page, 'proxies.create', {
+        name: proxy.name,
+        type: proxy.type,
+        host: proxy.host,
+        port: proxy.port,
+        username: proxy.username,
+        password: 'senha-de-demonstracao',
+        changeIpUrl: proxy.rotating ? `https://api.${proxy.host}/rotate?key=demo` : '',
+        notes: '',
+      })
+      proxies[key] = created.id
+    }
+    await session.close()
+    seedProxyChecks(proxies)
+    const fakeBrowser = seedBrowserCache()
 
-  ;({ app, page } = await launch())
-  await expect(page.getByTestId('sidebar')).toBeVisible()
-  await expect(page.getByTestId('profile-row')).toHaveCount(PROFILES.length)
-  // a detecção dos navegadores termina antes das fotos (sem "Verificando…")
-  await expect
-    .poll(async () => (await call(page, 'browser.getInfo')).browsers.every((browser) => !browser.checking), {
-      timeout: 90_000,
-    })
-    .toBe(true)
+    // perfis criados com os proxies já localizados: fuso, idioma e geolocalização acompanham o IP
+    session = await launch(browser, fakeBrowser)
+    page = session.page
+    await expect(page.getByTestId('sidebar')).toBeVisible()
+    for (const profile of PROFILES) {
+      const [created] = await call(page, 'profiles.bulkCreate', {
+        count: 1,
+        namePrefix: profile.name,
+        browser: profile.browser,
+        os: profile.os,
+        groupId: profile.group ? groups[profile.group] : null,
+        proxyId: profile.proxy ? proxies[profile.proxy] : null,
+        tagIds: profile.tags.map((tag) => tags[tag]),
+      })
+      await call(page, 'profiles.update', { id: created!.id, patch: { name: profile.name } })
+    }
+    await session.close()
+    seedProfileHistory()
 
-  for (const theme of THEMES) {
-    await setTheme(page, theme)
-
-    await nav(page, 'profiles').click()
+    session = await launch(browser, fakeBrowser)
+    page = session.page
+    await expect(page.getByTestId('sidebar')).toBeVisible()
     await expect(page.getByTestId('profile-row')).toHaveCount(PROFILES.length)
-    await shoot(page, 'profiles', theme)
+    // a detecção dos navegadores termina antes das fotos (sem "Verificando…")
+    await expect
+      .poll(async () => (await call(page, 'browser.getInfo')).browsers.every((b) => !b.checking), {
+        timeout: 90_000,
+      })
+      .toBe(true)
 
-    await nav(page, 'proxies').click()
-    await expect(page.getByTestId('proxy-row')).toHaveCount(Object.keys(PROXIES).length)
-    await shoot(page, 'proxies', theme)
+    for (const theme of THEMES) {
+      await setTheme(page, theme)
 
-    await nav(page, 'profiles').click()
-    await page.getByTestId('profile-name').filter({ hasText: 'QA · Android' }).click()
-    await page.getByTestId('drawer-tab-fingerprint').click()
-    await expect(page.getByTestId('fp-device')).toBeVisible()
-    // o aparelho no alto, seguido do fuso e dos idiomas que acompanham o proxy (Tóquio)
-    await page
-      .getByTestId('fp-device')
-      .evaluate((element) => (element.closest('section') ?? element).scrollIntoView({ block: 'start' }))
-    await expect(page.locator('#fp-timezone-mode')).toBeInViewport()
-    await shoot(page, 'fingerprint', theme)
-    await page.keyboard.press('Escape')
-    await expect(page.getByTestId('profile-drawer')).toBeHidden()
+      await nav(page, 'profiles').click()
+      await expect(page.getByTestId('profile-row')).toHaveCount(PROFILES.length)
+      await shoot(page, 'profiles', theme)
 
-    await page.getByTestId('new-profile-more').click()
-    await page.getByTestId('bulk-create').click()
-    await page.getByTestId('bulk-count-input').fill('25')
-    await page.locator('#bulk-prefix').fill('Loja')
-    await page.getByTestId('bulk-create-dialog').getByTestId('os-ios').click()
-    await shoot(page, 'bulk', theme)
-    await page.keyboard.press('Escape')
-    await expect(page.getByTestId('bulk-create-dialog')).toBeHidden()
+      await nav(page, 'proxies').click()
+      await expect(page.getByTestId('proxy-row')).toHaveCount(Object.keys(PROXIES).length)
+      await shoot(page, 'proxies', theme)
+
+      await nav(page, 'profiles').click()
+      await page.getByTestId('profile-name').filter({ hasText: 'QA · Android' }).click()
+      await page.getByTestId('drawer-tab-fingerprint').click()
+      await expect(page.getByTestId('fp-device')).toBeVisible()
+      // o aparelho no alto, seguido do fuso e dos idiomas que acompanham o proxy (Tóquio)
+      await page
+        .getByTestId('fp-device')
+        .evaluate((element) => (element.closest('section') ?? element).scrollIntoView({ block: 'start' }))
+      await expect(page.locator('#fp-timezone-mode')).toBeInViewport()
+      await shoot(page, 'fingerprint', theme)
+      await page.keyboard.press('Escape')
+      await expect(page.getByTestId('profile-drawer')).toBeHidden()
+
+      await page.getByTestId('new-profile-more').click()
+      await page.getByTestId('bulk-create').click()
+      await page.getByTestId('bulk-count-input').fill('25')
+      await page.locator('#bulk-prefix').fill('Loja')
+      await page.getByTestId('bulk-create-dialog').getByTestId('os-ios').click()
+      await shoot(page, 'bulk', theme)
+      await page.keyboard.press('Escape')
+      await expect(page.getByTestId('bulk-create-dialog')).toBeHidden()
+    }
+    await session.close()
+  } finally {
+    await browser.close().catch(() => undefined)
   }
-  await app.close()
 })

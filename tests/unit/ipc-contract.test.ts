@@ -1,16 +1,15 @@
-import { describe, expect, it, vi } from 'vitest'
-import { createInvoker, type HandlerMap } from '@main/ipc/register'
+import { describe, expect, it } from 'vitest'
+import { BROWSER_KINDS, DEFAULT_BROWSER } from '@shared/constants'
 import { EVENT_CHANNELS, INVOKE_CHANNELS } from '@shared/ipc/channels'
 import { ipcContract } from '@shared/ipc/contract'
-import { AppError } from '@shared/ipc/result'
-
-vi.mock('electron', () => ({ ipcMain: { handle: vi.fn(), removeHandler: vi.fn() } }))
-
-function handlersReturning(value: unknown): HandlerMap {
-  return Object.fromEntries(
-    INVOKE_CHANNELS.map((channel) => [channel, vi.fn(async () => value)]),
-  ) as unknown as HandlerMap
-}
+import type { BrowserUpdateStatus } from '@shared/schemas/browser'
+import {
+  cloudConfigureSchema,
+  cloudSyncConfigSchema,
+  DEFAULT_CLOUD_SYNC_CONFIG,
+} from '@shared/schemas/cloud'
+import { browserKindSchema } from '@shared/schemas/common'
+import { appSettingsSchema, DEFAULT_SETTINGS } from '@shared/schemas/settings'
 
 describe('contrato IPC', () => {
   it('a allowlist do preload é exatamente o conjunto de canais do contrato', () => {
@@ -27,6 +26,20 @@ describe('contrato IPC', () => {
   it('canais e eventos não se repetem', () => {
     expect(new Set(INVOKE_CHANNELS).size).toBe(INVOKE_CHANNELS.length)
     expect(new Set(EVENT_CHANNELS).size).toBe(EVENT_CHANNELS.length)
+    expect(EVENT_CHANNELS).toContain('browser.updateProgress')
+    expect(EVENT_CHANNELS).toContain('cloud.changed')
+  })
+
+  it('suporta exclusivamente Ungoogled Chromium nos schemas', () => {
+    expect(BROWSER_KINDS).toEqual(['ungoogled'])
+    expect(DEFAULT_BROWSER).toBe('ungoogled')
+    expect(browserKindSchema.safeParse('ungoogled').success).toBe(true)
+    for (const legacy of ['brave', 'chrome', 'opera']) {
+      expect(browserKindSchema.safeParse(legacy).success, legacy).toBe(false)
+    }
+    expect(appSettingsSchema.safeParse(DEFAULT_SETTINGS).success).toBe(true)
+    expect(DEFAULT_SETTINGS.browserPaths).toEqual({ ungoogled: '' })
+    expect(DEFAULT_SETTINGS.browserAutoUpdate).toBe(true)
   })
 
   it('IDs de extensão e entrada da Chrome Web Store são validados no contrato', () => {
@@ -66,44 +79,8 @@ describe('contrato IPC', () => {
     )
   })
 
-  it('canais sem entrada aceitam chamada sem argumento', () => {
-    for (const channel of [
-      'app.getInfo',
-      'settings.get',
-      'groups.list',
-      'proxies.list',
-      'proxies.cancelCheck',
-      'extensions.list',
-      'settings.getGeoIpToken',
-      'runtime.statuses',
-    ] as const) {
-      expect(ipcContract[channel].input.safeParse(undefined).success, channel).toBe(true)
-    }
-  })
-})
-
-describe('createInvoker', () => {
-  it('recusa canal desconhecido', async () => {
-    const invoke = createInvoker(handlersReturning('ok'))
-    const result = await invoke('nada.existe', undefined)
-    expect(result).toEqual({ ok: false, error: expect.objectContaining({ code: 'UNKNOWN_CHANNEL' }) })
-  })
-
-  it('valida a entrada antes de chamar o handler', async () => {
-    const handlers = handlersReturning('ok')
-    const invoke = createInvoker(handlers)
-    const result = await invoke('profiles.get', { id: 'isto-nao-e-um-uuid' })
-    expect(result.ok).toBe(false)
-    if (!result.ok) {
-      expect(result.error.code).toBe('VALIDATION_ERROR')
-      expect(result.error.details).toEqual([{ path: 'id', message: 'invalidId' }])
-    }
-    expect(handlers['profiles.get']).not.toHaveBeenCalled()
-  })
-
-  it('recusa flags reservadas nas opções de abertura', async () => {
-    const invoke = createInvoker(handlersReturning('ok'))
-    const result = await invoke('profiles.create', {
+  it('valida opções de abertura e recusa flags reservadas', () => {
+    const result = ipcContract['profiles.create'].input.safeParse({
       name: 'Teste',
       os: 'windows',
       groupId: null,
@@ -118,38 +95,107 @@ describe('createInvoker', () => {
         extraArgs: ['--proxy-server=1.2.3.4:80'],
       },
     })
-    expect(result.ok).toBe(false)
-    if (!result.ok)
-      expect(result.error.details).toEqual([{ path: 'launchOptions.extraArgs.0', message: 'reservedArg' }])
-  })
-
-  it('devolve os dados do handler em caso de sucesso', async () => {
-    const invoke = createInvoker(handlersReturning({ count: 3 }))
-    await expect(invoke('profiles.emptyTrash', undefined)).resolves.toEqual({ ok: true, data: { count: 3 } })
-  })
-
-  it('preserva o código de um AppError lançado pelo handler', async () => {
-    const handlers = handlersReturning('ok')
-    handlers['groups.delete'] = () => {
-      throw new AppError('NOT_FOUND', 'sumiu', { entity: 'group' })
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.error.issues[0]?.message).toBe('reservedArg')
     }
-    const invoke = createInvoker(handlers)
-    const result = await invoke('groups.delete', { id: '7f1c2a4e-1b2c-4d3e-8f90-123456789abc' })
-    expect(result).toEqual({
-      ok: false,
-      error: { code: 'NOT_FOUND', message: 'sumiu', details: { entity: 'group' } },
+  })
+
+  it('canais sem entrada aceitam chamada sem argumento', () => {
+    for (const channel of [
+      'app.getInfo',
+      'settings.get',
+      'groups.list',
+      'proxies.list',
+      'proxies.cancelCheck',
+      'extensions.list',
+      'settings.getGeoIpToken',
+      'runtime.statuses',
+      'browser.updateStatus',
+      'browser.checkUpdate',
+      'browser.installUpdate',
+      'cloud.getStatus',
+      'cloud.test',
+      'cloud.listRemote',
+    ] as const) {
+      expect(ipcContract[channel].input.safeParse(undefined).success, channel).toBe(true)
+    }
+  })
+})
+
+describe('schemas de Cloud Sync e Browser Updater', () => {
+  it('cloudSyncConfigSchema valida configuração padrão, URLs http/https e recusa endpoints inválidos', () => {
+    expect(cloudSyncConfigSchema.parse(DEFAULT_CLOUD_SYNC_CONFIG)).toEqual(DEFAULT_CLOUD_SYNC_CONFIG)
+    expect(
+      cloudSyncConfigSchema.parse({
+        ...DEFAULT_CLOUD_SYNC_CONFIG,
+        enabled: true,
+        endpoint: '  http://127.0.0.1:9000  ',
+        bucket: ' facet-bucket ',
+        region: ' us-east-1 ',
+        prefix: ' team-a ',
+        accessKeyId: ' AKIA ',
+      }),
+    ).toMatchObject({
+      enabled: true,
+      endpoint: 'http://127.0.0.1:9000',
+      bucket: 'facet-bucket',
+      region: 'us-east-1',
+      prefix: 'team-a',
+      accessKeyId: 'AKIA',
     })
+    for (const bad of ['ftp://s3.example.com', 's3.example.com', 'javascript:alert(1)']) {
+      expect(
+        cloudSyncConfigSchema.safeParse({ ...DEFAULT_CLOUD_SYNC_CONFIG, endpoint: bad }).success,
+        bad,
+      ).toBe(false)
+    }
   })
 
-  it('transforma erro inesperado em INTERNAL e registra no log', async () => {
-    const handlers = handlersReturning('ok')
-    handlers['tags.list'] = () => {
-      throw new Error('quebrou')
+  it('cloudConfigureSchema e canais cloud.* validam segredos, jobId e IDs', () => {
+    const validPayload = {
+      config: {
+        ...DEFAULT_CLOUD_SYNC_CONFIG,
+        enabled: true,
+        endpoint: 'https://account.r2.cloudflarestorage.com',
+        bucket: 'facet',
+        accessKeyId: 'key',
+      },
+      secretAccessKey: { mode: 'set' as const, value: 'secret' },
+      encryptionPassword: { mode: 'keep' as const },
     }
-    const logger = { error: vi.fn() }
-    const invoke = createInvoker(handlers, logger)
-    const result = await invoke('tags.list', undefined)
-    expect(result).toEqual({ ok: false, error: { code: 'INTERNAL', message: 'quebrou' } })
-    expect(logger.error).toHaveBeenCalledOnce()
+    expect(cloudConfigureSchema.safeParse(validPayload).success).toBe(true)
+    expect(ipcContract['cloud.configure'].input.safeParse(validPayload).success).toBe(true)
+    expect(
+      cloudConfigureSchema.safeParse({
+        ...validPayload,
+        secretAccessKey: { mode: 'set', value: '' },
+      }).success,
+    ).toBe(false)
+
+    const jobId = '7f1c2a4e-1b2c-4d3e-8f90-123456789abc'
+    const profileId = '9a1c2a4e-1b2c-4d3e-8f90-123456789def'
+    expect(ipcContract['cloud.push'].input.safeParse({ jobId }).success).toBe(true)
+    expect(ipcContract['cloud.pull'].input.safeParse({ jobId, ids: [profileId] }).success).toBe(true)
+    expect(ipcContract['cloud.deleteRemote'].input.safeParse({ ids: [profileId] }).success).toBe(true)
+    expect(ipcContract['cloud.deleteRemote'].input.safeParse({ ids: [] }).success).toBe(false)
+  })
+
+  it('BrowserUpdateStatus reflete o contrato do atualizador do navegador', () => {
+    const status: BrowserUpdateStatus = {
+      installedVersion: '158.0.8127.92',
+      latestVersion: '159.0.8200.10',
+      updateAvailable: true,
+      updating: false,
+      progress: null,
+      autoUpdate: true,
+      lastCheckedAt: 1_700_000_000_000,
+      error: null,
+    }
+    expect(status.updateAvailable).toBe(true)
+    expect(status.autoUpdate).toBe(true)
+    expect(ipcContract['browser.updateStatus'].input.safeParse(undefined).success).toBe(true)
+    expect(ipcContract['browser.checkUpdate'].input.safeParse(undefined).success).toBe(true)
+    expect(ipcContract['browser.installUpdate'].input.safeParse(undefined).success).toBe(true)
   })
 })

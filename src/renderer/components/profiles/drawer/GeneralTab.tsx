@@ -1,11 +1,9 @@
 import { TriangleAlert } from 'lucide-react'
 import { Controller, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
-import type { BrowserKind } from '@shared/constants'
 import type { OsName } from '@shared/schemas/common'
 import { createDefaultFingerprint } from '@shared/schemas/fingerprint'
 import type { Profile } from '@shared/schemas/profile'
-import { BrowserSelect } from '@renderer/components/common/BrowserBadge'
 import { ColorPicker } from '@renderer/components/common/ColorPicker'
 import { Field, Notice } from '@renderer/components/common/Field'
 import { OsSegmented } from '@renderer/components/common/OsBadge'
@@ -13,8 +11,7 @@ import { GroupSelect, TagPicker } from '@renderer/components/common/pickers'
 import { Input } from '@renderer/components/ui/input'
 import { Textarea } from '@renderer/components/ui/textarea'
 import { toastError } from '@renderer/lib/ipc'
-import { useSettingsStore } from '@renderer/stores/settings.store'
-import { formCapabilities, generateDraftFingerprint, rebrandDraft } from './fingerprint-draft'
+import { formCapabilities, generateDraftFingerprint } from './fingerprint-draft'
 import type { ProfileForm } from './ProfileDrawer'
 
 export function GeneralTab({ form, profile }: { form: ProfileForm; profile: Profile | null }) {
@@ -24,13 +21,9 @@ export function GeneralTab({ form, profile }: { form: ProfileForm; profile: Prof
     control,
     formState: { errors },
   } = form
-  const defaultBrowser = useSettingsStore((s) => s.settings.defaultBrowser)
   const os = useWatch({ control, name: 'os' })
-  const browser = useWatch({ control, name: 'browser' }) ?? defaultBrowser
   const originalOs: OsName | null = profile?.os ?? null
   const osChanged = originalOs !== null && os !== originalOs
-  // Trocar o navegador de um perfil já aberto: os dados dele foram gravados pelo navegador antigo.
-  const browserChanged = profile !== null && profile.openCount > 0 && browser !== profile.browser
 
   return (
     <div className="grid gap-6">
@@ -44,39 +37,6 @@ export function GeneralTab({ form, profile }: { form: ProfileForm; profile: Prof
           {...register('name')}
           data-testid="profile-name-input"
         />
-      </Field>
-
-      <Field
-        label={t('general.browser')}
-        htmlFor="profile-browser"
-        hint={browserChanged ? undefined : t('general.browserHint')}
-      >
-        <Controller
-          control={control}
-          name="browser"
-          render={({ field }) => (
-            <BrowserSelect
-              id="profile-browser"
-              testId="profile-browser"
-              value={field.value ?? defaultBrowser}
-              onChange={(kind: BrowserKind) => {
-                field.onChange(kind)
-                // Marcas das Client Hints e User-Agent do navegador novo, com o mesmo hardware.
-                const current = form.getValues('fingerprint')
-                if (current)
-                  form.setValue('fingerprint', rebrandDraft(current, formCapabilities(form)), {
-                    shouldDirty: true,
-                    shouldValidate: true,
-                  })
-              }}
-            />
-          )}
-        />
-        {browserChanged && (
-          <Notice tone="warning" icon={<TriangleAlert className="size-4" />}>
-            {t('general.browserChangeWarning')}
-          </Notice>
-        )}
       </Field>
 
       <Field label={t('general.os')} hint={osChanged ? undefined : t('general.osHint')}>

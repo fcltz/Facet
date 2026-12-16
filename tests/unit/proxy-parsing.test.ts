@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { classifyProxyLog } from '@main/proxy/forwarder'
-import { GEO_PROVIDERS, normalizeGeo, parseTrace } from '@main/proxy/geoip/providers'
+import { acceptLanguagesFrom, languagesForCountry } from '@shared/data/country-locales'
 import {
   displayProxy,
   parsePastedProxy,
@@ -8,11 +7,6 @@ import {
   parseProxyList,
   proxyKey,
 } from '@shared/proxy/parser'
-import { describeUpstream, redactSecrets, upstreamUrl } from '@main/proxy/upstream'
-import { sameFingerprint, syncFingerprint } from '@main/services/geo-sync'
-import { acceptLanguagesFrom, languagesForCountry } from '@shared/data/country-locales'
-import { createDefaultFingerprint } from '@shared/schemas/fingerprint'
-import type { ProxyGeo } from '@shared/schemas/proxy'
 
 function ok(line: string, type: 'http' | 'https' | 'socks5' = 'http') {
   const result = parseProxyLine(line, type)
@@ -135,143 +129,6 @@ describe('parser de proxies', () => {
   })
 })
 
-describe('URL do proxy remoto', () => {
-  it('usa socks5h, codifica credenciais e põe IPv6 entre colchetes', () => {
-    expect(
-      upstreamUrl({ type: 'socks5', host: '2001:db8::1', port: 1080, username: 'us@r', password: 'p:ss/w' }),
-    ).toBe('socks5h://us%40r:p%3Ass%2Fw@[2001:db8::1]:1080')
-    expect(upstreamUrl({ type: 'http', host: '1.2.3.4', port: 80, username: '', password: null })).toBe(
-      'http://1.2.3.4:80',
-    )
-    expect(describeUpstream({ type: 'https', host: 'proxy.example.com', port: 443 })).toBe(
-      'https://proxy.example.com:443',
-    )
-  })
-
-  it('remove credenciais e segredos de textos de log', () => {
-    const text = 'falhou http://user:segredo@1.2.3.4:80 com segredo e p%40ss'
-    const clean = redactSecrets(text, ['segredo', 'p@ss'])
-    expect(clean).not.toContain('segredo')
-    expect(clean).not.toContain('p%40ss')
-    expect(clean).toContain('http://***@1.2.3.4:80')
-  })
-})
-
-describe('falhas do proxy remoto vistas pelo proxy local', () => {
-  it('conta conexão recusada, senha recusada e falha SOCKS', () => {
-    expect(
-      classifyProxyLog(
-        'Failed to connect to upstream proxy: Error: connect ECONNREFUSED 127.0.0.1:9\n    at x',
-      ),
-    ).toBe('Falha ao conectar ao proxy: connect ECONNREFUSED 127.0.0.1:9')
-    expect(classifyProxyLog('Failed to authenticate upstream proxy: 407')).toContain('HTTP 407')
-    expect(classifyProxyLog('Failed to authenticate upstream proxy: 403')).toContain('HTTP 403')
-    expect(
-      classifyProxyLog(
-        'Failed to connect to upstream SOCKS proxy SocksClientError: Socks5 Authentication failed',
-      ),
-    ).toBe('O proxy SOCKS5 recusou o usuário ou a senha')
-    expect(
-      classifyProxyLog(
-        'Failed to connect to upstream SOCKS proxy SocksClientError: Proxy connection timed out',
-      ),
-    ).toBe('Falha no proxy SOCKS5: Proxy connection timed out')
-    expect(
-      classifyProxyLog('Request failed with error: Error: 407 Proxy Authentication Required\n at y'),
-    ).toContain('HTTP 407')
-  })
-
-  it('não conta erros do site de destino nem mensagens comuns', () => {
-    expect(classifyProxyLog('Failed to authenticate upstream proxy: 502')).toBeNull()
-    expect(
-      classifyProxyLog(
-        'Failed to connect to upstream SOCKS proxy SocksClientError: Socks5 proxy rejected connection - HostUnreachable',
-      ),
-    ).toBeNull()
-    expect(classifyProxyLog('Using chain() => example.com:443')).toBeNull()
-    expect(classifyProxyLog('Request failed with error: Error: boom')).toBeNull()
-  })
-})
-
-describe('geo-IP', () => {
-  it('lê cada provedor e normaliza os campos', () => {
-    const expected = {
-      ip: '203.0.113.7',
-      countryCode: 'BR',
-      city: 'São Paulo',
-      timezone: 'America/Sao_Paulo',
-      latitude: -23.55,
-      longitude: -46.63,
-    }
-    expect(
-      GEO_PROVIDERS.ipwhois.parse({
-        success: true,
-        ip: '203.0.113.7',
-        country_code: 'BR',
-        country: 'Brazil',
-        region: 'São Paulo',
-        city: 'São Paulo',
-        timezone: { id: 'America/Sao_Paulo' },
-        latitude: -23.55,
-        longitude: -46.63,
-      }),
-    ).toMatchObject(expected)
-    expect(
-      GEO_PROVIDERS.geojs.parse({
-        ip: '203.0.113.7',
-        country_code: 'BR',
-        city: 'São Paulo',
-        timezone: 'America/Sao_Paulo',
-        latitude: '-23.55',
-        longitude: '-46.63',
-      }),
-    ).toMatchObject(expected)
-    expect(
-      GEO_PROVIDERS.ipinfo.parse({
-        ip: '203.0.113.7',
-        country: 'BR',
-        city: 'São Paulo',
-        timezone: 'America/Sao_Paulo',
-        loc: '-23.55,-46.63',
-      }),
-    ).toMatchObject({ ...expected, countryName: 'Brazil' })
-    expect(
-      GEO_PROVIDERS.ipapi.parse({
-        status: 'success',
-        query: '203.0.113.7',
-        countryCode: 'BR',
-        city: 'São Paulo',
-        timezone: 'America/Sao_Paulo',
-        lat: -23.55,
-        lon: -46.63,
-      }),
-    ).toMatchObject(expected)
-    expect(GEO_PROVIDERS.ipinfo.url('tok en')).toBe('https://ipinfo.io/json?token=tok%20en')
-  })
-
-  it('recusa respostas de erro e descarta valores inválidos', () => {
-    expect(() => GEO_PROVIDERS.ipwhois.parse({ success: false, message: 'limite' })).toThrow('limite')
-    expect(() => GEO_PROVIDERS.ipapi.parse({ status: 'fail', message: 'quota' })).toThrow('quota')
-    expect(
-      normalizeGeo({
-        ip: '1.1.1.1',
-        countryCode: 'Brasil',
-        timezone: 'Mars/Base',
-        latitude: 200,
-        longitude: 'x',
-      }),
-    ).toMatchObject({ countryCode: null, timezone: null, latitude: null, longitude: null })
-  })
-
-  it('lê o trace da Cloudflare', () => {
-    expect(parseTrace('fl=1\nip=198.51.100.4\nloc=DE\ntls=TLSv1.3\n')).toEqual({
-      ip: '198.51.100.4',
-      countryCode: 'DE',
-    })
-    expect(parseTrace('nada')).toEqual({ ip: null, countryCode: null })
-  })
-})
-
 describe('idiomas por país', () => {
   it('usa o idioma provável do país com exceções de navegador', () => {
     expect(languagesForCountry('BR')).toEqual(['pt-BR', 'pt', 'en-US', 'en'])
@@ -285,45 +142,6 @@ describe('idiomas por país', () => {
     expect(acceptLanguagesFrom(['pt-BR', 'en-US'])).toEqual(['pt-BR', 'pt', 'en-US', 'en'])
     expect(acceptLanguagesFrom(['en_GB', 'en-GB'])).toEqual(['en-GB', 'en'])
     expect(acceptLanguagesFrom(['@@inválido'])).toEqual(['en-US', 'en'])
-  })
-})
-
-describe('sincronização do fingerprint com o proxy', () => {
-  const host = { timezone: 'America/Sao_Paulo', languages: ['pt-BR', 'pt', 'en-US', 'en'] }
-  const tokyo: ProxyGeo = {
-    countryCode: 'JP',
-    countryName: 'Japan',
-    region: 'Tokyo',
-    city: 'Tokyo',
-    timezone: 'Asia/Tokyo',
-    latitude: 35.68,
-    longitude: 139.69,
-  }
-
-  it('segue o país do proxy só nos campos automáticos', () => {
-    const base = createDefaultFingerprint({ os: 'windows', engineMajor: 158, timezone: 'America/Sao_Paulo' })
-    const synced = syncFingerprint(base, tokyo, host)
-    expect(synced.timezone.id).toBe('Asia/Tokyo')
-    expect(synced.languages.list).toEqual(['ja-JP', 'ja', 'en-US', 'en'])
-    expect(synced.geolocation).toMatchObject({ latitude: 35.68, longitude: 139.69 })
-
-    const manual = structuredClone(base)
-    manual.timezone = { mode: 'manual', id: 'Europe/Lisbon' }
-    expect(syncFingerprint(manual, tokyo, host).timezone.id).toBe('Europe/Lisbon')
-  })
-
-  it('sem proxy volta para esta máquina; proxy sem país não muda nada', () => {
-    const base = syncFingerprint(
-      createDefaultFingerprint({ os: 'windows', engineMajor: 158, timezone: 'UTC' }),
-      tokyo,
-      host,
-    )
-    const direct = syncFingerprint(base, null, host)
-    expect(direct.timezone.id).toBe('America/Sao_Paulo')
-    expect(direct.languages.list).toEqual(host.languages)
-    expect(direct.geolocation).toMatchObject({ latitude: null, longitude: null })
-    const unchecked = syncFingerprint(base, { ...tokyo, countryCode: null }, host)
-    expect(sameFingerprint(unchecked, base)).toBe(true)
   })
 })
 
