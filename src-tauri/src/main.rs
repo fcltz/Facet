@@ -152,30 +152,27 @@ async fn facet_invoke(
 fn main() {
     #[cfg(target_os = "linux")]
     {
-        let is_appimage = std::env::var_os("APPIMAGE").is_some();
-        if is_appimage {
-            if std::env::var_os("__EGL_VENDOR_LIBRARY_FILENAMES").is_none()
-                && Path::new("/usr/share/glvnd/egl_vendor.d/50_mesa.json").exists()
-            {
-                unsafe {
-                    std::env::set_var(
-                        "__EGL_VENDOR_LIBRARY_FILENAMES",
-                        "/usr/share/glvnd/egl_vendor.d/50_mesa.json",
-                    );
-                }
+        if std::env::var_os("APPIMAGE").is_some()
+            && std::env::var_os("__EGL_VENDOR_LIBRARY_FILENAMES").is_none()
+            && Path::new("/usr/share/glvnd/egl_vendor.d/50_mesa.json").exists()
+        {
+            unsafe {
+                std::env::set_var(
+                    "__EGL_VENDOR_LIBRARY_FILENAMES",
+                    "/usr/share/glvnd/egl_vendor.d/50_mesa.json",
+                );
             }
-            if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
-                && Path::new("/proc/driver/nvidia").exists()
-            {
+        }
+        if Path::new("/proc/driver/nvidia").exists() {
+            if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
                 unsafe {
                     std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
                 }
             }
-        } else if Path::new("/proc/driver/nvidia").exists()
-            && std::env::var_os("WEBKIT_DMABUF_RENDERER_DISABLE_GBM").is_none()
-        {
-            unsafe {
-                std::env::set_var("WEBKIT_DMABUF_RENDERER_DISABLE_GBM", "1");
+            if std::env::var_os("WEBKIT_SKIA_GPU_PAINTING_THREADS").is_none() {
+                unsafe {
+                    std::env::set_var("WEBKIT_SKIA_GPU_PAINTING_THREADS", "0");
+                }
             }
         }
     }
@@ -305,6 +302,10 @@ fn main() {
                         let h = close_handle.clone();
                         tauri::async_runtime::spawn(async move {
                             c.shutdown().await;
+                            if let Some(win) = h.get_webview_window("main") {
+                                let _ = win.destroy();
+                            }
+                            tokio::time::sleep(std::time::Duration::from_millis(60)).await;
                             h.exit(0);
                         });
                     }
