@@ -37,7 +37,7 @@ export function ExtensionsTable({ rows }: { rows: ExtensionRow[] }) {
       >
         <div
           role="row"
-          className="sticky top-0 z-10 col-span-full grid h-10 grid-cols-subgrid items-center border-b bg-card/95 text-xs font-medium text-muted-foreground backdrop-blur"
+          className="sticky top-0 z-10 col-span-full grid h-10 grid-cols-subgrid items-center border-b bg-card text-xs font-medium text-muted-foreground"
         >
           {headerGroup?.headers.map((header) => (
             <div key={header.id} role="columnheader" className="flex min-w-0 items-center px-3">

@@ -106,9 +106,9 @@ export function TagPicker({
 
   const selected = value.map((tagId) => tagsById[tagId]).filter((tag) => tag !== undefined)
   const trimmed = query.trim()
-  const exists = tags.some(
-    (tag) => tag.name.localeCompare(trimmed, undefined, { sensitivity: 'accent' }) === 0,
-  )
+  const exists =
+    trimmed.length > 0 &&
+    tags.some((tag) => tag.name.localeCompare(trimmed, undefined, { sensitivity: 'accent' }) === 0)
   const full = value.length >= LIMITS.tagsPerProfileMax
 
   const toggle = (tagId: string): void => {

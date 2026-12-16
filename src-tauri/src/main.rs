@@ -152,21 +152,30 @@ async fn facet_invoke(
 fn main() {
     #[cfg(target_os = "linux")]
     {
-        if std::env::var_os("__EGL_VENDOR_LIBRARY_FILENAMES").is_none()
-            && Path::new("/usr/share/glvnd/egl_vendor.d/50_mesa.json").exists()
-        {
-            unsafe {
-                std::env::set_var(
-                    "__EGL_VENDOR_LIBRARY_FILENAMES",
-                    "/usr/share/glvnd/egl_vendor.d/50_mesa.json",
-                );
+        let is_appimage = std::env::var_os("APPIMAGE").is_some();
+        if is_appimage {
+            if std::env::var_os("__EGL_VENDOR_LIBRARY_FILENAMES").is_none()
+                && Path::new("/usr/share/glvnd/egl_vendor.d/50_mesa.json").exists()
+            {
+                unsafe {
+                    std::env::set_var(
+                        "__EGL_VENDOR_LIBRARY_FILENAMES",
+                        "/usr/share/glvnd/egl_vendor.d/50_mesa.json",
+                    );
+                }
             }
-        }
-        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
-            && Path::new("/proc/driver/nvidia").exists()
+            if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
+                && Path::new("/proc/driver/nvidia").exists()
+            {
+                unsafe {
+                    std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+                }
+            }
+        } else if Path::new("/proc/driver/nvidia").exists()
+            && std::env::var_os("WEBKIT_DMABUF_RENDERER_DISABLE_GBM").is_none()
         {
             unsafe {
-                std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+                std::env::set_var("WEBKIT_DMABUF_RENDERER_DISABLE_GBM", "1");
             }
         }
     }
@@ -274,12 +283,14 @@ fn main() {
             let init_script =
                 render_bridge_script(&lang_json, !settings.onboarding_completed, &platform_json);
 
+            let start_hidden = std::env::args().any(|arg| arg == "--background");
             let main_window =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                     .title("Facet Browsers Antidetect")
                     .inner_size(1280.0, 820.0)
                     .min_inner_size(960.0, 640.0)
                     .theme(to_tauri_theme(settings.theme))
+                    .visible(!start_hidden)
                     .initialization_script(&init_script)
                     .build()?;
 

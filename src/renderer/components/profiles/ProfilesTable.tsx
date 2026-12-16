@@ -1,3 +1,4 @@
+import type { ColumnSizingState, Row, Table, VisibilityState } from '@tanstack/react-table'
 import {
   flexRender,
   functionalUpdate,
@@ -6,7 +7,7 @@ import {
   useReactTable,
 } from '@tanstack/react-table'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { RESIZABLE_PROFILE_COLUMNS, type ResizableProfileColumn } from '@shared/schemas/profile-table'
 import { profileTableLayout } from '@renderer/lib/profile-table-layout'
@@ -18,6 +19,70 @@ import { profileColumns, ROW_HEIGHT, toggleRowSelection } from './columns'
 
 const INTERACTIVE =
   'button, a, input, textarea, select, [role="checkbox"], [role="menuitem"], [role="option"], [role="combobox"]'
+
+interface VirtualProfileRowProps {
+  row: Row<ProfileRow>
+  profile: ProfileRow
+  table: Table<ProfileRow>
+  selected: boolean
+  start: number
+  gridTemplateColumns: string
+  columnVisibility: VisibilityState
+  columnSizing: ColumnSizingState
+  openEditDrawer: (id: string) => void
+}
+
+const VirtualProfileRow = memo(function VirtualProfileRow({
+  row,
+  profile,
+  table,
+  selected,
+  start,
+  gridTemplateColumns,
+  columnVisibility: _columnVisibility,
+  columnSizing: _columnSizing,
+  openEditDrawer,
+}: VirtualProfileRowProps) {
+  return (
+    <div
+      role="row"
+      aria-selected={selected}
+      data-testid="profile-row"
+      data-profile-id={profile.id}
+      data-status={profile.status}
+      className={cn(
+        'absolute inset-x-0 grid items-center border-b border-border/70',
+        selected ? 'bg-primary/[0.06] hover:bg-primary/[0.09]' : 'hover:bg-accent/60',
+      )}
+      style={{
+        gridTemplateColumns,
+        height: ROW_HEIGHT,
+        transform: `translate3d(0, ${start}px, 0)`,
+        contain: 'layout style paint',
+      }}
+      onClick={(event) => {
+        if ((event.target as HTMLElement).closest(INTERACTIVE)) return
+        if (event.ctrlKey || event.metaKey || event.shiftKey)
+          toggleRowSelection(table, row, event.shiftKey)
+      }}
+      onDoubleClick={(event) => {
+        if ((event.target as HTMLElement).closest(INTERACTIVE)) return
+        openEditDrawer(profile.id)
+      }}
+    >
+      {row.getVisibleCells().map((cell) => (
+        <div
+          key={cell.id}
+          role="cell"
+          data-column={cell.column.id}
+          className="flex min-w-0 items-center overflow-hidden px-3 [&>*]:max-w-full"
+        >
+          {flexRender(cell.column.columnDef.cell, cell.getContext())}
+        </div>
+      ))}
+    </div>
+  )
+})
 
 /**
  * Tabela de perfis com rolagem virtualizada: só as linhas visíveis existem no
@@ -36,6 +101,11 @@ export function ProfilesTable({ rows }: { rows: ProfileRow[] }) {
   const setVisibleIds = useProfilesStore((s) => s.setVisibleIds)
   const openEditDrawer = useUiStore((s) => s.openEditDrawer)
 
+  const columnVisibility = useMemo<VisibilityState>(
+    () => Object.fromEntries(preferences.hidden.map((id) => [id, false])),
+    [preferences.hidden],
+  )
+
   const table = useReactTable({
     data: rows,
     columns: profileColumns,
@@ -43,7 +113,7 @@ export function ProfilesTable({ rows }: { rows: ProfileRow[] }) {
     state: {
       sorting,
       rowSelection: selection,
-      columnVisibility: Object.fromEntries(preferences.hidden.map((id) => [id, false])),
+      columnVisibility,
       columnSizing: layout.widths,
     },
     columnResizeMode: 'onEnd',
@@ -83,7 +153,7 @@ export function ProfilesTable({ rows }: { rows: ProfileRow[] }) {
     count: tableRows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_HEIGHT,
-    overscan: 12,
+    overscan: 5,
   })
 
   const headerGroup = table.getHeaderGroups()[0]
@@ -98,7 +168,7 @@ export function ProfilesTable({ rows }: { rows: ProfileRow[] }) {
       >
         <div
           role="row"
-          className="sticky top-0 z-10 grid h-10 items-center border-b bg-card/95 text-xs font-medium text-muted-foreground backdrop-blur select-none"
+          className="sticky top-0 z-10 grid h-10 items-center border-b bg-card text-xs font-medium text-muted-foreground select-none"
           style={{ gridTemplateColumns: layout.template }}
         >
           {headerGroup?.headers.map((header) => (
@@ -167,45 +237,19 @@ export function ProfilesTable({ rows }: { rows: ProfileRow[] }) {
           {virtualizer.getVirtualItems().map((item) => {
             const row = tableRows[item.index]
             if (!row) return null
-            const selected = row.getIsSelected()
             return (
-              <div
+              <VirtualProfileRow
                 key={row.id}
-                role="row"
-                aria-selected={selected}
-                data-testid="profile-row"
-                data-profile-id={row.id}
-                data-status={row.original.status}
-                className={cn(
-                  'absolute inset-x-0 grid items-center border-b border-border/70 transition-colors',
-                  selected ? 'bg-primary/[0.06] hover:bg-primary/[0.09]' : 'hover:bg-accent/60',
-                )}
-                style={{
-                  gridTemplateColumns: layout.template,
-                  height: ROW_HEIGHT,
-                  transform: `translateY(${item.start}px)`,
-                }}
-                onClick={(event) => {
-                  if ((event.target as HTMLElement).closest(INTERACTIVE)) return
-                  if (event.ctrlKey || event.metaKey || event.shiftKey)
-                    toggleRowSelection(table, row, event.shiftKey)
-                }}
-                onDoubleClick={(event) => {
-                  if ((event.target as HTMLElement).closest(INTERACTIVE)) return
-                  openEditDrawer(row.id)
-                }}
-              >
-                {row.getVisibleCells().map((cell) => (
-                  <div
-                    key={cell.id}
-                    role="cell"
-                    data-column={cell.column.id}
-                    className="flex min-w-0 items-center overflow-hidden px-3 [&>*]:max-w-full"
-                  >
-                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                  </div>
-                ))}
-              </div>
+                row={row}
+                profile={row.original}
+                table={table}
+                selected={row.getIsSelected()}
+                start={item.start}
+                gridTemplateColumns={layout.template}
+                columnVisibility={columnVisibility}
+                columnSizing={layout.widths}
+                openEditDrawer={openEditDrawer}
+              />
             )
           })}
         </div>

@@ -190,7 +190,13 @@ export const useProfilesStore = create<ProfilesState>()((set, get) => ({
     set((state) => ({ selection: Object.fromEntries(state.visibleIds.map((id) => [id, true])) })),
   setSorting: (sorting) => set({ sorting }),
   setLastToggled: (id) => set({ lastToggledId: id }),
-  setVisibleIds: (ids) => set({ visibleIds: ids }),
+  setVisibleIds: (ids) =>
+    set((state) =>
+      state.visibleIds.length === ids.length &&
+      state.visibleIds.every((id, index) => id === ids[index])
+        ? state
+        : { visibleIds: ids },
+    ),
   selectedIds: () =>
     Object.entries(get().selection)
       .filter(([, selected]) => selected)
