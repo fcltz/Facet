@@ -150,6 +150,27 @@ async fn facet_invoke(
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    {
+        if std::env::var_os("__EGL_VENDOR_LIBRARY_FILENAMES").is_none()
+            && Path::new("/usr/share/glvnd/egl_vendor.d/50_mesa.json").exists()
+        {
+            unsafe {
+                std::env::set_var(
+                    "__EGL_VENDOR_LIBRARY_FILENAMES",
+                    "/usr/share/glvnd/egl_vendor.d/50_mesa.json",
+                );
+            }
+        }
+        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
+            && Path::new("/proc/driver/nvidia").exists()
+        {
+            unsafe {
+                std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+            }
+        }
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(win) = app.get_webview_window("main") {
@@ -207,6 +228,15 @@ fn main() {
             let mut resource_dirs = Vec::new();
             if let Ok(res_dir) = app.path().resource_dir() {
                 resource_dirs.push(res_dir);
+            }
+            #[cfg(target_os = "linux")]
+            for fallback_dir in [
+                Path::new("/usr/lib/Facet Browsers Antidetect"),
+                Path::new("/usr/lib/facet-browsers-antidetect"),
+            ] {
+                if fallback_dir.is_dir() && !resource_dirs.iter().any(|p| p == fallback_dir) {
+                    resource_dirs.push(fallback_dir.to_path_buf());
+                }
             }
 
             let work_area_handle = app_handle.clone();

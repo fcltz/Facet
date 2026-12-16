@@ -17,7 +17,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "deb", "appimage"],
+    "targets": "all",
     "icon": [
       "../build/icon.png",
       "../build/icon.ico"

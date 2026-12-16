@@ -201,14 +201,16 @@ impl ProxyRepository {
         let Some((password_enc, change_ip_url_enc)) = row else {
             return Ok(None);
         };
+        let password_aad = format!("proxy-password:{id}");
+        let change_ip_aad = format!("proxy-change-url:{id}");
         Ok(Some(ProxySecrets {
             password: password_enc
                 .as_deref()
-                .map(|b| self.secrets.decrypt(b))
+                .map(|b| self.secrets.decrypt_with_aad(b, password_aad.as_bytes()))
                 .transpose()?,
             change_ip_url: change_ip_url_enc
                 .as_deref()
-                .map(|b| self.secrets.decrypt(b))
+                .map(|b| self.secrets.decrypt_with_aad(b, change_ip_aad.as_bytes()))
                 .transpose()?,
         }))
     }

@@ -155,12 +155,16 @@ pub fn read_current_manifest(paths: &AppPaths) -> Option<CurrentBrowserManifest>
     serde_json::from_str::<CurrentBrowserManifest>(&raw).ok()
 }
 
-fn bundled_candidates(resource_dirs: &[PathBuf]) -> Vec<PathBuf> {
-    let exe_names: &[&str] = if cfg!(target_os = "windows") {
+fn exe_candidates_for_host() -> &'static [&'static str] {
+    if cfg!(target_os = "windows") {
         &["chrome.exe"]
     } else {
         &["chrome", "chrome-wrapper"]
-    };
+    }
+}
+
+fn bundled_candidates(resource_dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let exe_names = exe_candidates_for_host();
     let mut out = Vec::new();
     for dir in resource_dirs {
         let base = dir.join("browsers").join("ungoogled-chromium");
@@ -175,11 +179,61 @@ fn bundled_candidates(resource_dirs: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
+fn parse_version_sort_key(version: &str) -> (Vec<u64>, String) {
+    let nums = version
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| part.parse::<u64>().ok())
+        .collect::<Vec<_>>();
+    (nums, version.to_string())
+}
+
+fn resolve_legacy_browser_dir(paths: &AppPaths) -> Option<ResolvedBrowser> {
+    let legacy_root = paths.user_data.join("browser");
+    if !legacy_root.is_dir() {
+        return None;
+    }
+    let entries = fs::read_dir(&legacy_root).ok()?;
+    let exe_names = exe_candidates_for_host();
+    let mut best: Option<((Vec<u64>, String), String, PathBuf)> = None;
+
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let Some(name) = dir.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') || !is_safe_version_dir(name) {
+            continue;
+        }
+        let Some(exe) = exe_names
+            .iter()
+            .map(|candidate| dir.join(candidate))
+            .find(|p| p.is_file())
+        else {
+            continue;
+        };
+        let key = parse_version_sort_key(name);
+        if best.as_ref().is_none_or(|(best_key, _, _)| key > *best_key) {
+            best = Some((key, name.to_string(), exe));
+        }
+    }
+
+    best.map(|(_, version, executable_path)| ResolvedBrowser {
+        executable_path,
+        source: BrowserSource::Bundled,
+        managed_version: Some(version),
+    })
+}
+
 /// Resolves the Ungoogled Chromium executable strictly in the required order:
 /// 1) `FACET_TEST_BUNDLED_BROWSER` (`"none"` skips bundled; explicit path resolves immediately)
 /// 2) `settings.browser_paths.ungoogled` (if non-empty)
 /// 3) Managed version in `<paths.browsers_dir>/ungoogled-chromium/current.json` -> `<version>/`
-/// 4) Bundled binary (`<resources>/browsers/ungoogled-chromium/` or `vendor/ungoogled-chromium/`)
+/// 4) Legacy `<user_data>/browser/<version>/` (picks the latest version found)
+/// 5) Bundled binary (`<resources>/browsers/ungoogled-chromium/` or `vendor/ungoogled-chromium/`)
 pub fn resolve_executable(
     paths: &AppPaths,
     settings: &AppSettings,
@@ -233,6 +287,10 @@ pub fn resolve_executable(
     }
 
     if !skip_bundled {
+        if let Some(legacy) = resolve_legacy_browser_dir(paths) {
+            return Some(legacy);
+        }
+
         for candidate in bundled_candidates(resource_dirs) {
             if candidate.is_file() {
                 return Some(ResolvedBrowser {

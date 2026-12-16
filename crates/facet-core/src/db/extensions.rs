@@ -451,7 +451,8 @@ impl ExtensionRepository {
         ) else {
             return Ok(None);
         };
-        let json = self.secrets.decrypt(&enc)?;
+        let aad = format!("extension-config:{id}");
+        let json = self.secrets.decrypt_with_aad(&enc, aad.as_bytes())?;
         Ok(Some(ExtensionConfigValue {
             area,
             mode,

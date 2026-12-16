@@ -924,3 +924,36 @@ fn identity_png_ico_and_launch_args() {
     }
     let _ = LaunchOptions::default();
 }
+
+#[test]
+fn resolve_executable_picks_latest_legacy_browser_dir_when_current_json_missing() {
+    let dir = TempDir::new().unwrap();
+    let paths = AppPaths::from_user_data(dir.path());
+    paths.ensure_all_dirs().unwrap();
+
+    let exe_name = if cfg!(target_os = "windows") {
+        "chrome.exe"
+    } else {
+        "chrome"
+    };
+    let old_ver = paths.user_data.join("browser").join("156.0.0.1-1");
+    let new_ver = paths.user_data.join("browser").join("158.0.8127.107-1");
+    fs::create_dir_all(&old_ver).unwrap();
+    fs::create_dir_all(&new_ver).unwrap();
+    fs::write(old_ver.join(exe_name), b"old").unwrap();
+    fs::write(new_ver.join(exe_name), b"new").unwrap();
+
+    let prev = std::env::var_os("FACET_TEST_BUNDLED_BROWSER");
+    std::env::remove_var("FACET_TEST_BUNDLED_BROWSER");
+    let resolved = resolve_executable(&paths, &AppSettings::default(), &[]);
+    if let Some(val) = prev {
+        std::env::set_var("FACET_TEST_BUNDLED_BROWSER", val);
+    }
+
+    let resolved = resolved.expect("should resolve legacy browser dir");
+    assert_eq!(resolved.executable_path, new_ver.join(exe_name));
+    assert_eq!(
+        resolved.managed_version.as_deref(),
+        Some("158.0.8127.107-1")
+    );
+}

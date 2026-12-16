@@ -72,7 +72,11 @@ impl SecretSettingsRepository {
         let bytes = BASE64
             .decode(encoded.trim())
             .map_err(|_| crate::error::AppError::secret_unavailable("Segredo base64 inválido"))?;
-        let plain = self.secrets.decrypt(&bytes)?;
+        let aad = match key {
+            SecretSettingKey::GeoIpToken => b"geo-ip-token".as_slice(),
+            _ => b"".as_slice(),
+        };
+        let plain = self.secrets.decrypt_with_aad(&bytes, aad)?;
         Ok(Some(plain))
     }
 

@@ -831,7 +831,9 @@ fn paths_and_logger_work() {
     assert!(AppPaths::resolve_default()
         .unwrap()
         .user_data
-        .ends_with(APP_DATA_DIRECTORY)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .is_some_and(|name| name == APP_DATA_DIRECTORY || name == "facet")
         || std::env::var("FACET_USER_DATA_DIR").is_ok());
 
     let logger = Logger::new(LoggerOptions {
@@ -850,4 +852,269 @@ fn paths_and_logger_work() {
     assert!(contents.contains("[INFO] facet-core initialized"));
     assert!(!contents.contains("should be filtered out"));
     let _ = HashMap::<String, String>::new();
+}
+
+#[test]
+fn migration_upgrades_legacy_database_without_drizzle_migrations_table() {
+    let conn = Connection::open_in_memory().expect("open raw sqlite");
+    // Simulate a legacy 0.3.3 database (tables 0000..0010 + browser = 'ungoogled' CHECK, no __drizzle_migrations)
+    conn.execute_batch(
+        r#"
+        CREATE TABLE groups (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            name_key TEXT NOT NULL UNIQUE,
+            color TEXT NOT NULL,
+            sort_order INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE tags (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            name_key TEXT NOT NULL UNIQUE,
+            color TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+        );
+        CREATE TABLE proxies (
+            id TEXT PRIMARY KEY,
+            name TEXT,
+            type TEXT NOT NULL CHECK (type IN ('http','https','socks5')),
+            host TEXT NOT NULL,
+            port INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535),
+            username TEXT NOT NULL DEFAULT '',
+            password_enc BLOB,
+            change_ip_url_enc BLOB,
+            change_ip_host TEXT,
+            notes TEXT NOT NULL DEFAULT '',
+            check_status TEXT NOT NULL DEFAULT 'unknown' CHECK (check_status IN ('unknown','online','offline')),
+            checked_at INTEGER,
+            latency_ms INTEGER,
+            exit_ip TEXT,
+            country_code TEXT,
+            country_name TEXT,
+            region TEXT,
+            city TEXT,
+            timezone TEXT,
+            latitude REAL,
+            longitude REAL,
+            last_error TEXT,
+            last_error_code TEXT,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            UNIQUE (type, host, port, username)
+        );
+        CREATE TABLE profiles (
+            id TEXT PRIMARY KEY,
+            serial INTEGER NOT NULL UNIQUE,
+            name TEXT NOT NULL,
+            group_id TEXT REFERENCES groups(id) ON DELETE SET NULL,
+            proxy_id TEXT REFERENCES proxies(id) ON DELETE SET NULL,
+            color TEXT,
+            notes TEXT NOT NULL DEFAULT '',
+            browser TEXT NOT NULL DEFAULT 'ungoogled' CHECK (browser = 'ungoogled'),
+            os TEXT NOT NULL CHECK (os IN ('windows','macos','linux','android','ios')),
+            user_agent TEXT NOT NULL,
+            fingerprint TEXT NOT NULL,
+            launch_options TEXT NOT NULL,
+            last_urls TEXT NOT NULL DEFAULT '[]',
+            last_opened_at INTEGER,
+            last_closed_at INTEGER,
+            open_count INTEGER NOT NULL DEFAULT 0,
+            deleted_at INTEGER,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE profile_tags (
+            profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+            tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+            PRIMARY KEY (profile_id, tag_id)
+        );
+        CREATE TABLE extensions (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            version TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            manifest_version INTEGER NOT NULL DEFAULT 3,
+            source TEXT NOT NULL CHECK (source IN ('webstore','crx','zip','folder')),
+            public_key TEXT NOT NULL DEFAULT '',
+            dir_name TEXT NOT NULL,
+            icon_data_url TEXT,
+            permissions TEXT NOT NULL DEFAULT '[]',
+            is_default INTEGER NOT NULL DEFAULT 0,
+            size_bytes INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            config_enc BLOB,
+            config_area TEXT,
+            config_mode TEXT,
+            config_keys INTEGER,
+            config_revision INTEGER NOT NULL DEFAULT 0,
+            config_updated_at INTEGER
+        );
+        CREATE TABLE profile_extensions (
+            profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+            extension_id TEXT NOT NULL REFERENCES extensions(id) ON DELETE CASCADE,
+            added_at INTEGER NOT NULL,
+            first_loaded_at INTEGER,
+            config_revision INTEGER,
+            config_applied_at INTEGER,
+            config_error TEXT,
+            PRIMARY KEY (profile_id, extension_id)
+        );
+        CREATE TABLE pending_cookies (
+            profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+            cookies_enc BLOB NOT NULL,
+            count INTEGER NOT NULL,
+            created_at INTEGER NOT NULL
+        );
+        CREATE TABLE settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE counters (
+            name TEXT PRIMARY KEY,
+            value INTEGER NOT NULL
+        );
+        CREATE TABLE fingerprint_history (
+            key TEXT PRIMARY KEY,
+            first_used_at INTEGER NOT NULL
+        );
+        CREATE TABLE profile_sessions (
+            profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+            phase TEXT NOT NULL CHECK (phase IN ('starting','running','disconnected')),
+            pid INTEGER,
+            process_started_at TEXT,
+            executable_path TEXT NOT NULL,
+            user_data_dir TEXT NOT NULL,
+            cdp_port INTEGER,
+            ws_endpoint TEXT,
+            engine_version TEXT,
+            proxy_id TEXT,
+            local_proxy_port INTEGER,
+            extension_dirs TEXT,
+            fingerprint_snapshot TEXT,
+            started_at INTEGER NOT NULL
+        );
+        "#,
+    )
+    .unwrap();
+
+    let fp_json = serde_json::to_string(&sample_fingerprint(FingerprintMode::Emulated)).unwrap();
+    let launch_json = serde_json::to_string(&LaunchOptions::default()).unwrap();
+    conn.execute(
+        "INSERT INTO groups (id, name, name_key, color, sort_order, created_at, updated_at) VALUES ('g1', 'Ads', 'ads', '#5B5BF7', 0, 100, 100)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO tags (id, name, name_key, color, created_at) VALUES ('t1', 'VIP', 'vip', '#5B5BF7', 100)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO profiles (id, serial, name, group_id, color, notes, browser, os, user_agent, fingerprint, launch_options, created_at, updated_at) VALUES ('p1', 1, 'Perfil Legacy', 'g1', '#5B5BF7', '', 'ungoogled', 'windows', 'ua', ?1, ?2, 100, 100)",
+        rusqlite::params![fp_json, launch_json],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO profile_tags (profile_id, tag_id) VALUES ('p1', 't1')",
+        [],
+    )
+    .unwrap();
+
+    let broken = apply_migrations(&conn).expect("upgrade legacy db without __drizzle_migrations");
+    assert_eq!(broken, 0);
+
+    // Idempotent second call
+    let broken2 = apply_migrations(&conn).expect("idempotent second apply_migrations");
+    assert_eq!(broken2, 0);
+
+    let mig_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM \"__drizzle_migrations\"", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(mig_count, 12);
+
+    let prof_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM profiles", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(prof_count, 1);
+
+    let tag_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM profile_tags WHERE profile_id = 'p1'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(tag_count, 1);
+
+    for new_tbl in ["browser_capabilities_cache", "cloud_profiles"] {
+        let exists: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                [new_tbl],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(exists, 1, "missing table {new_tbl}");
+    }
+}
+
+#[cfg(not(windows))]
+#[test]
+fn linux_secret_box_supports_raw_secret_key_and_legacy_payloads() {
+    use aes_gcm::aead::{Aead, KeyInit, Payload};
+    use aes_gcm::{Aes256Gcm, Key, Nonce};
+    use facet_core::secrets::LinuxSecretBox;
+
+    let dir = TempDir::new().unwrap();
+    let paths = AppPaths::from_user_data(dir.path());
+    paths.ensure_base_dirs().unwrap();
+
+    let raw_key = [0x42u8; 32];
+    std::fs::write(paths.data_dir.join("secret.key"), raw_key).unwrap();
+    // Write a different key in .facet.key to prove secret.key takes priority
+    std::fs::write(
+        paths.data_dir.join(".facet.key"),
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    )
+    .unwrap();
+
+    let secret_box = LinuxSecretBox::new(&paths.data_dir);
+    assert!(secret_box.available());
+
+    // 1. FCT1 roundtrip
+    let fct1 = secret_box.encrypt("fct1-password").unwrap();
+    assert!(fct1.starts_with(b"FCT1"));
+    assert_eq!(secret_box.decrypt(&fct1).unwrap(), "fct1-password");
+
+    // 2. Legacy 0.3.3 raw format without AAD
+    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&raw_key));
+    let nonce_bytes = [0x11u8; 12];
+    let ct_no_aad = cipher
+        .encrypt(Nonce::from_slice(&nonce_bytes), b"legacy-plain".as_slice())
+        .unwrap();
+    let mut legacy_no_aad = nonce_bytes.to_vec();
+    legacy_no_aad.extend_from_slice(&ct_no_aad);
+    assert_eq!(secret_box.decrypt(&legacy_no_aad).unwrap(), "legacy-plain");
+
+    // 3. Legacy 0.3.3 raw format with AAD (as used by proxies/cookies/extensions/settings)
+    let aad = b"proxy-password:px-123";
+    let ct_with_aad = cipher
+        .encrypt(
+            Nonce::from_slice(&nonce_bytes),
+            Payload {
+                msg: b"legacy-proxy-pass",
+                aad,
+            },
+        )
+        .unwrap();
+    let mut legacy_with_aad = nonce_bytes.to_vec();
+    legacy_with_aad.extend_from_slice(&ct_with_aad);
+    assert_eq!(
+        secret_box.decrypt_with_aad(&legacy_with_aad, aad).unwrap(),
+        "legacy-proxy-pass"
+    );
+    // Wrong AAD must fail authentication
+    assert!(secret_box
+        .decrypt_with_aad(&legacy_with_aad, b"proxy-password:other")
+        .is_err());
 }

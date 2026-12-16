@@ -46,7 +46,8 @@ impl PendingCookieRepository {
         let Some(blob) = encrypted else {
             return Ok(None);
         };
-        let plain = self.secrets.decrypt(&blob)?;
+        let aad = format!("pending-cookies:{profile_id}");
+        let plain = self.secrets.decrypt_with_aad(&blob, aad.as_bytes())?;
         let cookies: Vec<BrowserCookie> = serde_json::from_str(&plain)?;
         Ok(Some(cookies))
     }

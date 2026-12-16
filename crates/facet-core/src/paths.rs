@@ -98,21 +98,120 @@ fn default_user_data_dir() -> AppResult<PathBuf> {
 
 #[cfg(not(windows))]
 fn default_user_data_dir() -> AppResult<PathBuf> {
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        let trimmed = xdg.trim();
-        if !trimmed.is_empty() {
-            return Ok(PathBuf::from(trimmed).join(APP_DATA_DIRECTORY));
+    let xdg_config = std::env::var("XDG_CONFIG_HOME").ok();
+    let xdg_data = std::env::var("XDG_DATA_HOME").ok();
+    let home = std::env::var("HOME").ok();
+    resolve_linux_user_data_dir(
+        xdg_config.as_deref(),
+        xdg_data.as_deref(),
+        home.as_deref(),
+    )
+}
+
+#[cfg(not(windows))]
+fn non_empty_env(val: Option<&str>) -> Option<&str> {
+    val.map(str::trim).filter(|s| !s.is_empty())
+}
+
+#[cfg(not(windows))]
+fn has_existing_facet_data(dir: &Path) -> bool {
+    let data = dir.join("data");
+    data.join("facet.sqlite").is_file() || data.join("secret.key").is_file()
+}
+
+#[cfg(not(windows))]
+fn resolve_linux_user_data_dir(
+    xdg_config_home: Option<&str>,
+    xdg_data_home: Option<&str>,
+    home: Option<&str>,
+) -> AppResult<PathBuf> {
+    let primary = if let Some(xdg) = non_empty_env(xdg_config_home) {
+        Some(PathBuf::from(xdg).join(APP_DATA_DIRECTORY))
+    } else {
+        non_empty_env(home).map(|h| PathBuf::from(h).join(".config").join(APP_DATA_DIRECTORY))
+    };
+
+    if let Some(ref primary_dir) = primary {
+        if primary_dir.join("data").join("facet.sqlite").is_file() {
+            return Ok(primary_dir.clone());
         }
     }
-    if let Ok(home) = std::env::var("HOME") {
-        let trimmed = home.trim();
-        if !trimmed.is_empty() {
-            return Ok(PathBuf::from(trimmed)
-                .join(".config")
-                .join(APP_DATA_DIRECTORY));
+
+    let mut legacy_candidates = Vec::new();
+    if let Some(xdg_data) = non_empty_env(xdg_data_home) {
+        legacy_candidates.push(PathBuf::from(xdg_data).join("facet"));
+    }
+    if let Some(h) = non_empty_env(home) {
+        legacy_candidates.push(PathBuf::from(h).join(".local").join("share").join("facet"));
+    }
+    if let Some(xdg_data) = non_empty_env(xdg_data_home) {
+        legacy_candidates.push(PathBuf::from(xdg_data).join(APP_DATA_DIRECTORY));
+    }
+    if let Some(h) = non_empty_env(home) {
+        legacy_candidates.push(
+            PathBuf::from(h)
+                .join(".local")
+                .join("share")
+                .join(APP_DATA_DIRECTORY),
+        );
+        legacy_candidates.push(PathBuf::from(h).join(".config").join("facet"));
+    }
+
+    for candidate in legacy_candidates {
+        if has_existing_facet_data(&candidate) {
+            return Ok(candidate);
         }
     }
-    Err(AppError::io(
-        "Não foi possível resolver $XDG_CONFIG_HOME ou $HOME para a pasta de dados do Facet",
-    ))
+
+    primary.ok_or_else(|| {
+        AppError::io(
+            "Não foi possível resolver $XDG_CONFIG_HOME ou $HOME para a pasta de dados do Facet",
+        )
+    })
+}
+
+#[cfg(all(test, not(windows)))]
+mod linux_path_tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn linux_paths_prefer_new_if_populated_else_existing_legacy() {
+        let tmp = TempDir::new().unwrap();
+        let xdg_cfg = tmp.path().join("cfg");
+        let home = tmp.path().join("home");
+        let legacy = home.join(".local").join("share").join("facet");
+        let new_dir = xdg_cfg.join(APP_DATA_DIRECTORY);
+
+        // Clean install -> new default
+        let resolved = resolve_linux_user_data_dir(
+            Some(xdg_cfg.to_str().unwrap()),
+            None,
+            Some(home.to_str().unwrap()),
+        )
+        .unwrap();
+        assert_eq!(resolved, new_dir);
+
+        // Existing legacy data (sqlite or secret.key) -> legacy dir
+        std::fs::create_dir_all(legacy.join("data")).unwrap();
+        std::fs::write(legacy.join("data").join("secret.key"), [1u8; 32]).unwrap();
+        let resolved_legacy = resolve_linux_user_data_dir(
+            Some(xdg_cfg.to_str().unwrap()),
+            None,
+            Some(home.to_str().unwrap()),
+        )
+        .unwrap();
+        assert_eq!(resolved_legacy, legacy);
+
+        // Once new dir has facet.sqlite -> new dir wins
+        std::fs::create_dir_all(new_dir.join("data")).unwrap();
+        std::fs::write(new_dir.join("data").join("facet.sqlite"), b"").unwrap();
+        let resolved_new = resolve_linux_user_data_dir(
+            Some(xdg_cfg.to_str().unwrap()),
+            None,
+            Some(home.to_str().unwrap()),
+        )
+        .unwrap();
+        assert_eq!(resolved_new, new_dir);
+    }
 }

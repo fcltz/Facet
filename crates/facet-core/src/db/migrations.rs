@@ -91,6 +91,42 @@ fn is_fk_pragma(stmt: &str) -> bool {
         || trimmed.eq_ignore_ascii_case("PRAGMA foreign_keys = ON")
 }
 
+fn profiles_has_ungoogled_only_check(profiles_sql: &str) -> bool {
+    let normalized: String = profiles_sql
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
+        .replace('"', "")
+        .replace('`', "");
+    normalized.contains("browser")
+        && normalized.contains("'ungoogled'")
+        && normalized.contains("check")
+        && !normalized.contains("'brave'")
+        && !normalized.contains("'chrome'")
+        && !normalized.contains("'opera'")
+}
+
+const POST_0011_TABLES_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS `browser_capabilities_cache` (
+	`executable_path` text PRIMARY KEY NOT NULL,
+	`file_size` integer NOT NULL,
+	`mtime_ms` integer NOT NULL,
+	`capabilities_json` text NOT NULL,
+	`updated_at` integer NOT NULL
+);
+CREATE TABLE IF NOT EXISTS `cloud_profiles` (
+	`profile_id` text PRIMARY KEY NOT NULL,
+	`remote_key` text NOT NULL,
+	`content_sha256` text NOT NULL,
+	`size_bytes` integer NOT NULL,
+	`encrypted` integer DEFAULT 1 NOT NULL,
+	`last_synced_at` integer NOT NULL,
+	`remote_updated_at` integer NOT NULL,
+	FOREIGN KEY (`profile_id`) REFERENCES `profiles`(`id`) ON UPDATE no action ON DELETE cascade
+);
+"#;
+
 /// Applies Drizzle-compatible migrations (`0000`..`0011`) and returns the number of
 /// broken foreign key references reported by `PRAGMA foreign_key_check` (expected `0`).
 pub fn apply_migrations(conn: &Connection) -> AppResult<usize> {
@@ -124,12 +160,48 @@ pub fn apply_migrations(conn: &Connection) -> AppResult<usize> {
         }
     }
 
+    let existing_profiles_sql: Option<String> = if applied_hashes.is_empty() {
+        let mut stmt = conn.prepare(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'profiles'",
+        )?;
+        let mut rows = stmt.query([])?;
+        match rows.next()? {
+            Some(row) => row.get::<_, Option<String>>(0)?,
+            None => None,
+        }
+    } else {
+        None
+    };
+
+    let skip_0011_profile_rebuild = existing_profiles_sql
+        .as_deref()
+        .is_some_and(profiles_has_ungoogled_only_check);
+
     // Foreign keys must be disabled outside the transaction so table-recreation
     // migrations (0009, 0010, 0011) do not cascade-delete child rows on DROP TABLE.
     conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
 
     let apply_res: AppResult<()> = (|| {
         conn.execute_batch("BEGIN IMMEDIATE;")?;
+
+        // Upgrade legacy database created before __drizzle_migrations tracking existed
+        // (e.g., Facet 0.3.3 on Linux where tables 0000..0010 already exist).
+        if existing_profiles_sql.is_some() {
+            for migration in MIGRATIONS
+                .iter()
+                .filter(|m| m.tag != "0011_ungoogled_only_and_cloud")
+            {
+                let hash = sha256_hex(migration.sql);
+                conn.execute(
+                    "INSERT INTO \"__drizzle_migrations\" (\"hash\", \"created_at\") VALUES (?1, ?2)",
+                    rusqlite::params![&hash, migration.when],
+                )?;
+                applied_hashes.insert(hash);
+                last_created_at =
+                    Some(last_created_at.map_or(migration.when, |prev| prev.max(migration.when)));
+            }
+        }
+
         for migration in MIGRATIONS {
             let hash = sha256_hex(migration.sql);
             let already_applied_by_hash = applied_hashes.contains(&hash);
@@ -138,17 +210,26 @@ pub fn apply_migrations(conn: &Connection) -> AppResult<usize> {
                 continue;
             }
 
-            for chunk in migration.sql.split("--> statement-breakpoint") {
-                let trimmed = chunk.trim();
-                if trimmed.is_empty() || is_fk_pragma(trimmed) {
-                    continue;
-                }
-                conn.execute_batch(trimmed).map_err(|err| {
+            if migration.tag == "0011_ungoogled_only_and_cloud" && skip_0011_profile_rebuild {
+                conn.execute_batch(POST_0011_TABLES_SQL).map_err(|err| {
                     crate::error::AppError::internal(format!(
                         "Erro na migration {}: {err}",
                         migration.tag
                     ))
                 })?;
+            } else {
+                for chunk in migration.sql.split("--> statement-breakpoint") {
+                    let trimmed = chunk.trim();
+                    if trimmed.is_empty() || is_fk_pragma(trimmed) {
+                        continue;
+                    }
+                    conn.execute_batch(trimmed).map_err(|err| {
+                        crate::error::AppError::internal(format!(
+                            "Erro na migration {}: {err}",
+                            migration.tag
+                        ))
+                    })?;
+                }
             }
 
             conn.execute(

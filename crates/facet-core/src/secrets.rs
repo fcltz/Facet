@@ -7,6 +7,11 @@ pub trait SecretBox: Send + Sync {
     fn available(&self) -> bool;
     fn encrypt(&self, plain: &str) -> AppResult<Vec<u8>>;
     fn decrypt(&self, data: &[u8]) -> AppResult<String>;
+    /// Decrypts secrets that may carry legacy AES-256-GCM associated data (AAD).
+    fn decrypt_with_aad(&self, data: &[u8], aad: &[u8]) -> AppResult<String> {
+        let _ = aad;
+        self.decrypt(data)
+    }
 }
 
 /// Deterministic XOR secret box for tests (`FACET_TEST_SECRETS=1`), byte-compatible with
@@ -151,10 +156,13 @@ mod windows_dpapi {
 }
 
 #[cfg(not(windows))]
+pub use unix_box::LinuxSecretBox;
+
+#[cfg(not(windows))]
 mod unix_box {
     use super::*;
     use std::path::{Path, PathBuf};
-    use aes_gcm::aead::{Aead, KeyInit};
+    use aes_gcm::aead::{Aead, KeyInit, Payload};
     use aes_gcm::{Aes256Gcm, Key, Nonce};
     use base64::engine::general_purpose::STANDARD as BASE64;
     use base64::Engine as _;
@@ -168,8 +176,10 @@ mod unix_box {
     /// Versioned AES-256-GCM prefix (`FCT1`) so payloads are distinguishable from DPAPI/Electron.
     const VERSION_PREFIX: &[u8] = b"FCT1";
     const NONCE_LEN: usize = 12;
+    const TAG_LEN: usize = 16;
 
     pub struct LinuxSecretBox {
+        legacy_key_file: PathBuf,
         key_file: PathBuf,
         cached_key: Mutex<Option<[u8; 32]>>,
     }
@@ -177,6 +187,7 @@ mod unix_box {
     impl LinuxSecretBox {
         pub fn new(data_dir: &Path) -> Self {
             Self {
+                legacy_key_file: data_dir.join("secret.key"),
                 key_file: data_dir.join(".facet.key"),
                 cached_key: Mutex::new(None),
             }
@@ -188,6 +199,11 @@ mod unix_box {
                 .lock()
                 .map_err(|_| AppError::secret_unavailable("SecretBox mutex poisoned"))?;
             if let Some(key) = *guard {
+                return Ok(key);
+            }
+
+            if let Some(key) = try_read_key_file(&self.legacy_key_file)? {
+                *guard = Some(key);
                 return Ok(key);
             }
 
@@ -239,19 +255,41 @@ mod unix_box {
         }
 
         fn decrypt(&self, data: &[u8]) -> AppResult<String> {
-            let header_len = VERSION_PREFIX.len() + NONCE_LEN;
-            if data.len() < header_len || &data[..VERSION_PREFIX.len()] != VERSION_PREFIX {
-                return Err(AppError::secret_unavailable(
-                    "Formato de segredo incompatível ou corrompido",
-                ));
-            }
+            self.decrypt_with_aad(data, b"")
+        }
+
+        fn decrypt_with_aad(&self, data: &[u8], aad: &[u8]) -> AppResult<String> {
             let key_bytes = self.load_or_create_key()?;
             let key = Key::<Aes256Gcm>::from_slice(&key_bytes);
             let cipher = Aes256Gcm::new(key);
-            let nonce = Nonce::from_slice(&data[VERSION_PREFIX.len()..header_len]);
-            let plaintext = cipher
-                .decrypt(nonce, &data[header_len..])
-                .map_err(|_| AppError::secret_unavailable("Falha ao decifrar segredo"))?;
+
+            let fct_header_len = VERSION_PREFIX.len() + NONCE_LEN;
+            let plaintext = if data.len() >= fct_header_len + TAG_LEN
+                && &data[..VERSION_PREFIX.len()] == VERSION_PREFIX
+            {
+                let nonce = Nonce::from_slice(&data[VERSION_PREFIX.len()..fct_header_len]);
+                cipher
+                    .decrypt(nonce, &data[fct_header_len..])
+                    .map_err(|_| AppError::secret_unavailable("Falha ao decifrar segredo"))?
+            } else if data.len() >= NONCE_LEN + TAG_LEN {
+                // Legacy 0.3.3 format: [12-byte nonce][ciphertext][16-byte tag] with optional AAD.
+                let nonce = Nonce::from_slice(&data[..NONCE_LEN]);
+                let msg = &data[NONCE_LEN..];
+                cipher
+                    .decrypt(nonce, Payload { msg, aad })
+                    .or_else(|err| {
+                        if aad.is_empty() {
+                            Err(err)
+                        } else {
+                            cipher.decrypt(nonce, Payload { msg, aad: b"" })
+                        }
+                    })
+                    .map_err(|_| AppError::secret_unavailable("Falha ao decifrar segredo"))?
+            } else {
+                return Err(AppError::secret_unavailable(
+                    "Formato de segredo incompatível ou corrompido",
+                ));
+            };
 
             String::from_utf8(plaintext)
                 .map_err(|_| AppError::secret_unavailable("Segredo decifrado não é UTF-8 válido"))
@@ -262,9 +300,17 @@ mod unix_box {
         if !path.exists() {
             return Ok(None);
         }
-        let raw = fs::read_to_string(path).map_err(|e| {
+        let raw_bytes = fs::read(path).map_err(|e| {
             AppError::secret_unavailable(format!("Erro ao ler arquivo de chave local: {e}"))
         })?;
+        if raw_bytes.len() == 32 {
+            let key: [u8; 32] = raw_bytes
+                .try_into()
+                .map_err(|_| AppError::secret_unavailable("Tamanho inválido da chave local"))?;
+            return Ok(Some(key));
+        }
+        let raw = String::from_utf8(raw_bytes)
+            .map_err(|_| AppError::secret_unavailable("Arquivo de chave local inválido"))?;
         let decoded = BASE64
             .decode(raw.trim())
             .map_err(|_| AppError::secret_unavailable("Arquivo de chave local inválido"))?;
