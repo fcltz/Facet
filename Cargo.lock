@@ -1310,6 +1310,7 @@ name = "facet-desktop"
 version = "0.1.1"
 dependencies = [
  "facet-core",
+ "libc",
  "rfd",
  "serde",
  "serde_json",

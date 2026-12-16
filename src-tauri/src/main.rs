@@ -149,30 +149,114 @@ async fn facet_invoke(
     serde_json::to_value(result).map_err(|err| err.to_string())
 }
 
+#[cfg(target_os = "linux")]
+fn terminate_webkit_children() {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return;
+    };
+    let my_pid = std::process::id().to_string();
+
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let Some(pid_str) = file_name.to_str() else {
+            continue;
+        };
+        if !pid_str.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(pid) = pid_str.parse::<libc::pid_t>() else {
+            continue;
+        };
+        if pid <= 0 {
+            continue;
+        }
+
+        let Ok(status_text) = std::fs::read_to_string(entry.path().join("status")) else {
+            continue;
+        };
+        let mut name = None;
+        let mut ppid = None;
+        for line in status_text.lines() {
+            if let Some(rest) = line.strip_prefix("Name:") {
+                name = Some(rest.trim());
+            } else if let Some(rest) = line.strip_prefix("PPid:") {
+                ppid = Some(rest.trim());
+            }
+            if name.is_some() && ppid.is_some() {
+                break;
+            }
+        }
+
+        if ppid == Some(my_pid.as_str()) && name.is_some_and(|n| n.starts_with("WebKit")) {
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+                let mut status: libc::c_int = 0;
+                while libc::waitpid(pid, &mut status, 0) == -1 {
+                    if std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
+async fn shutdown_and_exit(
+    shutting_down: Arc<AtomicBool>,
+    container: Arc<FacetContainer>,
+    app_handle: AppHandle,
+) {
+    if shutting_down.swap(true, Ordering::SeqCst) {
+        return;
+    }
+
+    if let Some(win) = app_handle.get_webview_window("main") {
+        let _ = win.hide();
+    }
+
+    container.shutdown().await;
+
+    #[cfg(target_os = "linux")]
+    {
+        terminate_webkit_children();
+        unsafe {
+            libc::_exit(0);
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        app_handle.exit(0);
+    }
+}
+
 fn main() {
     #[cfg(target_os = "linux")]
     {
-        if std::env::var_os("APPIMAGE").is_some()
-            && std::env::var_os("__EGL_VENDOR_LIBRARY_FILENAMES").is_none()
-            && Path::new("/usr/share/glvnd/egl_vendor.d/50_mesa.json").exists()
-        {
-            unsafe {
-                std::env::set_var(
-                    "__EGL_VENDOR_LIBRARY_FILENAMES",
-                    "/usr/share/glvnd/egl_vendor.d/50_mesa.json",
-                );
+        let is_appimage = std::env::var_os("APPIMAGE").is_some();
+        if is_appimage {
+            if std::env::var_os("__EGL_VENDOR_LIBRARY_FILENAMES").is_none()
+                && Path::new("/usr/share/glvnd/egl_vendor.d/50_mesa.json").exists()
+            {
+                unsafe {
+                    std::env::set_var(
+                        "__EGL_VENDOR_LIBRARY_FILENAMES",
+                        "/usr/share/glvnd/egl_vendor.d/50_mesa.json",
+                    );
+                }
             }
-        }
-        if Path::new("/proc/driver/nvidia").exists() {
-            if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+            if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
+                && Path::new("/proc/driver/nvidia").exists()
+            {
                 unsafe {
                     std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
                 }
             }
-            if std::env::var_os("WEBKIT_SKIA_GPU_PAINTING_THREADS").is_none() {
-                unsafe {
-                    std::env::set_var("WEBKIT_SKIA_GPU_PAINTING_THREADS", "0");
-                }
+        } else if Path::new("/proc/driver/nvidia").exists()
+            && std::env::var_os("WEBKIT_DMABUF_RENDERER_DISABLE_GBM").is_none()
+        {
+            unsafe {
+                std::env::set_var("WEBKIT_DMABUF_RENDERER_DISABLE_GBM", "1");
             }
         }
     }
@@ -292,25 +376,42 @@ fn main() {
                     .build()?;
 
             let shutting_down = Arc::new(AtomicBool::new(false));
-            let close_container = container.clone();
+            let close_shutting = Arc::clone(&shutting_down);
+            let close_container = Arc::clone(&container);
             let close_handle = app_handle.clone();
             main_window.on_window_event(move |event| {
                 if let WindowEvent::CloseRequested { api, .. } = event {
-                    if !shutting_down.swap(true, Ordering::SeqCst) {
-                        api.prevent_close();
-                        let c = close_container.clone();
-                        let h = close_handle.clone();
-                        tauri::async_runtime::spawn(async move {
-                            c.shutdown().await;
-                            if let Some(win) = h.get_webview_window("main") {
-                                let _ = win.destroy();
-                            }
-                            tokio::time::sleep(std::time::Duration::from_millis(60)).await;
-                            h.exit(0);
-                        });
-                    }
+                    api.prevent_close();
+                    tauri::async_runtime::spawn(shutdown_and_exit(
+                        Arc::clone(&close_shutting),
+                        Arc::clone(&close_container),
+                        close_handle.clone(),
+                    ));
                 }
             });
+
+            #[cfg(target_os = "linux")]
+            {
+                let sig_shutting = Arc::clone(&shutting_down);
+                let sig_container = Arc::clone(&container);
+                let sig_handle = app_handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    use tokio::signal::unix::{signal, SignalKind};
+                    let mut sigterm = match signal(SignalKind::terminate()) {
+                        Ok(s) => s,
+                        Err(_) => return,
+                    };
+                    let mut sigint = match signal(SignalKind::interrupt()) {
+                        Ok(s) => s,
+                        Err(_) => return,
+                    };
+                    tokio::select! {
+                        _ = sigterm.recv() => {},
+                        _ = sigint.recv() => {},
+                    }
+                    shutdown_and_exit(sig_shutting, sig_container, sig_handle).await;
+                });
+            }
 
             let init_container = container.clone();
             tauri::async_runtime::spawn(async move {
