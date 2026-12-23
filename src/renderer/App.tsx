@@ -178,14 +178,14 @@ export function App() {
   // Primeira abertura neste computador: idioma, tema e navegador padrão antes de tudo.
   if (welcome)
     return (
-      <TooltipProvider delayDuration={300}>
+      <TooltipProvider delayDuration={350} skipDelayDuration={0} disableHoverableContent>
         <WelcomeScreen theme={theme} />
         <Toaster theme={theme} position="bottom-right" closeButton richColors />
       </TooltipProvider>
     )
 
   return (
-    <TooltipProvider delayDuration={300}>
+    <TooltipProvider delayDuration={350} skipDelayDuration={0} disableHoverableContent>
       <AppShell theme={theme}>
         <CurrentPage page={page} />
       </AppShell>

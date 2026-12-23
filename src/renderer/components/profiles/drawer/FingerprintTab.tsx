@@ -2,7 +2,6 @@ import { RefreshCw, ShieldCheck, Smartphone } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Controller, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
-import { BROWSER_NAMES } from '@shared/constants'
 import { MOBILE_DEVICES, type MobileDevice } from '@shared/data/mobile-devices'
 import { isMobileOs, type DesktopOs } from '@shared/schemas/common'
 import {
@@ -243,8 +242,7 @@ export function FingerprintTab({ form, profile }: { form: ProfileForm; profile: 
   const capabilities = browser?.fingerprintCapabilities
   const mobile = isMobileOs(config.os)
   const device = fingerprintDevice(config)
-  // Farbling do Brave ou flags do Ungoogled Chromium; Chrome e Opera não têm ruído nativo.
-  const nativeNoise = capabilities?.nativeNoise ?? (browserKind === 'brave' || browserKind === 'ungoogled')
+  const nativeNoise = capabilities?.nativeNoise ?? true
   const chooseDevice = (id: string): void => {
     const base = createDefaultFingerprint({
       os: config.os,
@@ -601,13 +599,7 @@ export function FingerprintTab({ form, profile }: { form: ProfileForm; profile: 
           }}
         />
         <p className="text-xs text-muted-foreground" data-testid="fp-noise-hint">
-          {nativeNoise
-            ? t(
-                browserKind === 'brave'
-                  ? 'fingerprintEditor.farblingHint'
-                  : 'fingerprintEditor.ungoogledNoiseHint',
-              )
-            : t('fingerprintEditor.noNativeNoise', { browser: BROWSER_NAMES[browserKind] })}
+          {t('fingerprintEditor.ungoogledNoiseHint')}
         </p>
       </Section>
       <FingerprintSession profile={profile} config={config} />

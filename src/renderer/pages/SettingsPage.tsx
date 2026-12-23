@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { LANGUAGES, THEMES } from '@shared/constants'
 import { BackupSettings } from '@renderer/components/settings/BackupSettings'
+import { CloudSyncSettings } from '@renderer/components/settings/CloudSyncSettings'
 import { ProfilesFolderSettings } from '@renderer/components/settings/ProfilesFolderSettings'
 import type { Language, Theme } from '@shared/schemas/settings'
 import { StageBadge } from '@renderer/components/common/EmptyState'
@@ -107,6 +108,10 @@ export function SettingsPage() {
           </Section>
           <Section title={t('settings.backup')}>
             <BackupSettings />
+          </Section>
+
+          <Section title={t('settings.cloud')}>
+            <CloudSyncSettings />
           </Section>
 
           <Section title={t('settings.shortcuts')}>

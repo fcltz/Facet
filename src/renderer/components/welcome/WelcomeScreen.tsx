@@ -3,21 +3,23 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  Download,
   LoaderCircle,
   Moon,
   RefreshCw,
   Sun,
   type LucideIcon,
 } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { BROWSER_KINDS, BROWSER_NAMES, LANGUAGES, type BrowserKind } from '@shared/constants'
-import type { BrowserInfo } from '@shared/schemas/browser'
+import { BROWSER_NAMES, DEFAULT_BROWSER, LANGUAGES, type BrowserKind } from '@shared/constants'
+import type { BrowserInfo, BrowserUpdateStatus } from '@shared/schemas/browser'
 import type { Language } from '@shared/schemas/settings'
 import { BrowserMark, browserVersion } from '@renderer/components/common/BrowserBadge'
 import { FacetLogo } from '@renderer/components/layout/Sidebar'
 import { Button } from '@renderer/components/ui/button'
 import type { EffectiveTheme } from '@renderer/hooks/use-theme'
+import { useIpcEvent } from '@renderer/hooks/use-ipc-event'
 import { invoke, toastError } from '@renderer/lib/ipc'
 import { cn } from '@renderer/lib/utils'
 import { useSettingsStore } from '@renderer/stores/settings.store'
@@ -195,45 +197,67 @@ function ThemeStep({ selected }: { selected: EffectiveTheme }) {
   )
 }
 
-/** Navegador escolhido: o marcado (se existir aqui), o padrão atual ou o primeiro disponível. */
+/** Navegador usado pelo Facet (exclusivamente Ungoogled Chromium). */
 export function welcomeBrowser(
-  picked: BrowserKind | null,
-  fallback: BrowserKind,
-  browsers: readonly BrowserInfo[],
+  _picked: BrowserKind | null,
+  _fallback: BrowserKind,
+  _browsers: readonly BrowserInfo[],
 ): BrowserKind {
-  const available = (kind: BrowserKind): boolean =>
-    browsers.find((info) => info.kind === kind)?.available ?? false
-  if (picked && available(picked)) return picked
-  if (available(fallback)) return fallback
-  return BROWSER_KINDS.find(available) ?? picked ?? fallback
+  return DEFAULT_BROWSER
 }
 
-function BrowserStep({
-  selected,
-  onSelect,
-}: {
-  selected: BrowserKind
-  onSelect: (kind: BrowserKind) => void
-}) {
+function BrowserStep() {
   const { t } = useTranslation()
   const browsers = useSettingsStore((s) => s.browsers)
   const setBrowser = useSettingsStore((s) => s.setBrowser)
+  const setBrowsers = useSettingsStore((s) => s.setBrowsers)
   const [detecting, setDetecting] = useState(false)
-  const infos = BROWSER_KINDS.map((kind) => browsers.find((info) => info.kind === kind) ?? null)
-  const searching = detecting || infos.some((info) => !info || info.checking)
-  const found = infos.filter((info) => info?.available).length
+  const [installing, setInstalling] = useState(false)
+  const [updateStatus, setUpdateStatus] = useState<BrowserUpdateStatus | null>(null)
+  const info = browsers.find((item) => item.kind === 'ungoogled') ?? null
+  const checking = detecting || !info || info.checking
+  const updating = installing || Boolean(updateStatus?.updating)
+  const version = browserVersion(info) ?? updateStatus?.installedVersion ?? null
+  const progressPercent =
+    updateStatus?.progress !== null && updateStatus?.progress !== undefined
+      ? Math.max(0, Math.min(100, Math.round(updateStatus.progress)))
+      : null
+
+  useEffect(() => {
+    let alive = true
+    void invoke('browser.updateStatus')
+      .then((status) => {
+        if (alive) setUpdateStatus(status)
+      })
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  useIpcEvent('browser.updateProgress', (status) => setUpdateStatus(status))
 
   const detect = async (): Promise<void> => {
     setDetecting(true)
     try {
-      const results = await Promise.allSettled(
-        BROWSER_KINDS.map((kind) => invoke('browser.detect', { kind })),
-      )
-      for (const result of results) if (result.status === 'fulfilled') setBrowser(result.value)
-      const failure = results.find((result) => result.status === 'rejected')
-      if (failure) toastError(failure.reason)
+      setBrowser(await invoke('browser.detect', { kind: 'ungoogled' }))
+    } catch (error) {
+      toastError(error)
     } finally {
       setDetecting(false)
+    }
+  }
+
+  const installOrUpdate = async (): Promise<void> => {
+    setInstalling(true)
+    try {
+      const next = await invoke('browser.installUpdate')
+      setUpdateStatus(next)
+      setBrowsers(await invoke('browser.getInfo'))
+    } catch (error) {
+      toastError(error)
+    } finally {
+      setInstalling(false)
     }
   }
 
@@ -244,68 +268,91 @@ function BrowserStep({
           className="flex items-center gap-2 text-sm text-muted-foreground"
           data-testid="welcome-browsers-found"
         >
-          {searching && <LoaderCircle className="size-4 animate-spin" />}
-          {searching
-            ? t('welcome.detecting')
-            : found > 0
-              ? t('welcome.found', { count: found })
-              : t('welcome.noneFound')}
+          {(checking || updating) && <LoaderCircle className="size-4 animate-spin" />}
+          {updating
+            ? progressPercent !== null
+              ? t('browsers.updatingProgress', { percent: progressPercent })
+              : t('browsers.updating')
+            : checking
+              ? t('welcome.detecting')
+              : info?.available
+                ? t('browser.ready')
+                : t('welcome.noneFound')}
         </p>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => void detect()}
-          disabled={detecting}
-          data-testid="welcome-detect"
-        >
-          <RefreshCw className={cn(detecting && 'animate-spin')} />
-          {t('welcome.detect')}
-        </Button>
-      </div>
-      <div role="radiogroup" aria-label={t('welcome.browserTitle')} className="grid gap-3 sm:grid-cols-2">
-        {BROWSER_KINDS.map((kind, index) => {
-          const info = infos[index]
-          const checking = !info || info.checking
-          const version = browserVersion(info)
-          return (
-            <Choice
-              key={kind}
-              selected={selected === kind}
-              // ainda procurando ou não instalado: não dá para escolher (a não ser o já marcado)
-              disabled={!info?.available && selected !== kind}
-              onSelect={() => onSelect(kind)}
-              testId={`welcome-browser-${kind}`}
-              className="flex items-center gap-3"
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void detect()}
+            disabled={detecting || updating}
+            data-testid="welcome-detect"
+          >
+            <RefreshCw className={cn(detecting && 'animate-spin')} />
+            {t('welcome.detect')}
+          </Button>
+          {(!info?.available || updateStatus?.updateAvailable) && (
+            <Button
+              size="sm"
+              onClick={() => void installOrUpdate()}
+              disabled={updating || detecting}
+              data-testid="welcome-install-browser"
             >
-              <BrowserMark kind={kind} className="size-8" />
-              <span className="grid min-w-0 gap-0.5 pr-6">
-                <span className="truncate font-semibold">{BROWSER_NAMES[kind]}</span>
-                <span
-                  className={cn(
-                    'flex items-center gap-1.5 text-xs',
-                    info?.available && !checking ? 'text-success' : 'text-muted-foreground',
-                  )}
-                  data-testid={`welcome-browser-${kind}-status`}
-                >
-                  {checking && <LoaderCircle className="size-3 animate-spin" />}
-                  {checking
-                    ? t('browsers.checking')
-                    : info.available
-                      ? [
-                          version,
-                          info.source === 'bundled'
-                            ? t('welcome.bundled')
-                            : t(`browsers.source.${info.source ?? 'detected'}`),
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')
-                      : t('browsers.notInstalled')}
-                </span>
-              </span>
-            </Choice>
-          )
-        })}
+              {updating ? <LoaderCircle className="animate-spin" /> : <Download />}
+              {t(info?.available ? 'browsers.installUpdate' : 'browsers.downloadAndInstall')}
+            </Button>
+          )}
+        </div>
       </div>
+      <div role="radiogroup" aria-label={t('welcome.browserTitle')} className="grid gap-3">
+        <Choice
+          selected={Boolean(info?.available)}
+          disabled={!info?.available}
+          onSelect={() => {}}
+          testId="welcome-browser-ungoogled"
+          className="flex items-center gap-3"
+        >
+          <BrowserMark kind="ungoogled" className="size-8" />
+          <span className="grid min-w-0 flex-1 gap-0.5 pr-6">
+            <span className="truncate font-semibold">{BROWSER_NAMES.ungoogled}</span>
+            <span
+              className={cn(
+                'flex items-center gap-1.5 text-xs',
+                info?.available && !checking ? 'text-success' : 'text-muted-foreground',
+              )}
+              data-testid="welcome-browser-ungoogled-status"
+            >
+              {(checking || updating) && <LoaderCircle className="size-3 animate-spin" />}
+              {updating
+                ? progressPercent !== null
+                  ? t('browsers.updatingProgress', { percent: progressPercent })
+                  : t('browsers.updating')
+                : checking
+                  ? t('browsers.checking')
+                  : info?.available
+                    ? [
+                        version,
+                        info.source === 'bundled'
+                          ? t('welcome.bundled')
+                          : t(`browsers.source.${info.source ?? 'detected'}`),
+                        updateStatus?.updateAvailable && updateStatus.latestVersion
+                          ? t('browsers.updateAvailable', { version: updateStatus.latestVersion })
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                    : t('browsers.notInstalled')}
+            </span>
+          </span>
+        </Choice>
+      </div>
+      {updating && (
+        <progress
+          className="h-2 w-full accent-primary"
+          max={100}
+          value={progressPercent ?? undefined}
+          aria-label={t('browsers.updating')}
+        />
+      )}
     </div>
   )
 }
@@ -317,21 +364,18 @@ function BrowserStep({
 export function WelcomeScreen({ theme }: { theme: EffectiveTheme }) {
   const { t } = useTranslation()
   const settings = useSettingsStore((s) => s.settings)
-  const browsers = useSettingsStore((s) => s.browsers)
   const update = useSettingsStore((s) => s.update)
   const [step, setStep] = useState(0)
-  const [picked, setPicked] = useState<BrowserKind | null>(null)
   const [finishing, setFinishing] = useState(false)
   const current = STEPS[step] ?? 'language'
   const last = step === STEPS.length - 1
   // "Sistema" (o padrão) aparece como o tema que está valendo agora
   const chosenTheme: EffectiveTheme = settings.theme === 'system' ? theme : settings.theme
-  const browser = welcomeBrowser(picked, settings.defaultBrowser, browsers)
 
   const finish = async (): Promise<void> => {
     setFinishing(true)
     try {
-      await update({ theme: chosenTheme, defaultBrowser: browser, onboardingCompleted: true })
+      await update({ theme: chosenTheme, defaultBrowser: DEFAULT_BROWSER, onboardingCompleted: true })
     } finally {
       setFinishing(false)
     }
@@ -405,7 +449,7 @@ export function WelcomeScreen({ theme }: { theme: EffectiveTheme }) {
           </div>
           {current === 'language' && <LanguageStep />}
           {current === 'theme' && <ThemeStep selected={chosenTheme} />}
-          {current === 'browser' && <BrowserStep selected={browser} onSelect={setPicked} />}
+          {current === 'browser' && <BrowserStep />}
         </section>
 
         <footer className="flex items-center justify-between gap-3">

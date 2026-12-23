@@ -3,10 +3,11 @@
   <h1>Facet Browsers Antidetect</h1>
   <p>
     <strong>Many isolated browsers on your computer, one for each account.</strong><br>
-    Proxy, fingerprint, cookies and extensions per profile, with no cloud and no sign-up.
+    100% native Rust + Tauri v2 engine with Ungoogled Chromium, proxy, fingerprint, and optional S3 cloud sync.
   </p>
   <p>
     <a href="#install"><img alt="Windows 10 and 11, x64" src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-5B5BF7"></a>
+    <a href="#install"><img alt="Linux x64" src="https://img.shields.io/badge/Linux-x64-5B5BF7"></a>
     <a href="package.json"><img alt="Version 0.1.1" src="https://img.shields.io/badge/version-0.1.1-5B5BF7"></a>
     <a href="#features"><img alt="Português, English and Español" src="https://img.shields.io/badge/languages-PT%20%C2%B7%20EN%20%C2%B7%20ES-5B5BF7"></a>
     <a href="https://github.com/fcltz/Facet/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/fcltz/Facet?label=stars&color=5B5BF7"></a>
@@ -22,7 +23,7 @@
   <p><a href="README.md">Português</a> · <b>English</b> · <a href="README.es.md">Español</a></p>
 </div>
 
-Agencies, online stores, social media and QA teams need to keep many accounts on one computer without one leaking into another. Facet gives each account its own browsing environment, with its own folder, its own proxy and a fingerprint that matches the IP, using the bundled Ungoogled Chromium or the Chrome, Brave and Opera you already have installed.
+Agencies, online stores, social media and QA teams need to keep many accounts on one computer without one leaking into another. Facet uses a **100% native Rust + Tauri v2 engine** (instant boot, zero Electron or Node.js in the backend) to isolate each account with its own folder, a zero-copy Tokio proxy, a fingerprint matching the IP, and **Ungoogled Chromium** managed and kept up to date automatically — running **100% locally** or, if you choose, syncing profiles between Windows and Linux via **optional S3 Cloud Sync**.
 
 <p align="center">
 <picture>
@@ -30,50 +31,52 @@ Agencies, online stores, social media and QA teams need to keep many accounts on
   <img alt="Facet profile table with groups, tags, proxies with country flags, and each profile's system and browser" src="docs/images/profiles-light.png" width="100%">
 </picture>
 <br>
-<sub>Real screenshot of the app with fictitious data. The interface is also available in English and Spanish.</sub>
+<sub>Real screenshot of the app with fictitious data. The interface is also available in Portuguese and Spanish.</sub>
 </p>
 
 ## Install
 
-| System          | Package                                    | x64 | Status                                |
-| --------------- | ------------------------------------------ | :-: | ------------------------------------- |
-| Windows 10 / 11 | Installer (`Facet-Setup-<version>.exe`)    | ✅  | Validated                             |
-| Windows 10 / 11 | Executable folder (`release/win-unpacked`) | ✅  | Validated                             |
-| macOS / Linux   | —                                          |  —  | Part of the code is ready, no package |
+| System          | Package                                                                                    | x64 | Status                              |
+| --------------- | ------------------------------------------------------------------------------------------ | :-: | ----------------------------------- |
+| Windows 10 / 11 | NSIS installer (`target/release/bundle/nsis/*.exe`) and binary (`target/release/Facet.exe`) | ✅  | Validated                           |
+| Linux (x64)     | `.deb` / `.AppImage` packages (`target/release/bundle/`) and binary (`target/release/Facet`) | ✅  | Validated                           |
+| macOS           | —                                                                                          |  —  | Base cross-platform code, no package |
 
-Published installers live under [Releases](https://github.com/fcltz/Facet/releases). To build your own from source, with **Git** and **Node.js 24** installed:
+Published packages live under [Releases](https://github.com/fcltz/Facet/releases). To build from source, with **Rust**, **Git** and **Node.js 24** installed:
 
-```powershell
+```bash
 git clone https://github.com/fcltz/Facet.git
 cd Facet
 npm ci          # exact dependencies from package-lock.json
-npm run dist    # downloads Electron and Ungoogled Chromium (SHA-256 checked) and builds the installer
+npm run dist    # builds the frontend, the Rust + Tauri v2 core and generates OS packages
 ```
 
-The installer shows up as `release\Facet-Setup-0.1.1.exe`. It installs per user, lets you pick the folder, creates shortcuts and includes an uninstaller.
+Packages are created under `target/release/bundle/nsis/` (Windows) or `target/release/bundle/deb/` and `target/release/bundle/appimage/` (Linux). On first launch, Facet automatically downloads official **Ungoogled Chromium** with **SHA-256** verification and keeps it up to date in the background.
 
 > [!TIP]
-> Asking an AI to install it on your PC? Hand it **[INSTALL.md](INSTALL.md)**: it has the step-by-step, the checks and the precautions that keep existing profiles safe.
+> Asking an AI to install it on your PC? Hand it **[INSTALL.md](INSTALL.md)**: it has the step-by-step for Windows and Linux, the checks, and the precautions that keep existing profiles safe.
 
 <details>
 <summary>Requirements</summary>
 
-- Windows 10 or 11 x64, internet access for the first setup and about **3 GB free**.
+- **Windows 10/11 x64** or **Linux x64**, internet access for first setup and about **3 GB free**.
+- **Rust (`rustup` / `cargo`)** stable with `tauri-cli` v2 (`cargo install tauri-cli --version "^2"`).
 - **Node.js 24.x** with npm (`package.json` also accepts 22.13+ and 26+) and **Git**.
-- The native Windows helper (per-profile taskbar button and process queries) is compiled with the .NET Framework 4 `csc.exe` that ships with Windows. Visual Studio is not needed: SQLite uses prebuilt binaries.
+- On **Windows**: WebView2 Runtime (preinstalled on Windows 10/11) and Visual Studio C++ Build Tools for Rust's MSVC toolchain. No `.NET` or `csc.exe` needed.
+- On **Linux** (Debian/Ubuntu): `build-essential`, `pkg-config`, `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `libxdo-dev` and `libssl-dev` (see the full command in [INSTALL.md](INSTALL.md)).
 
 </details>
 
 <details>
 <summary>Run without installing</summary>
 
-```powershell
-npm run dev                       # interface with live reload
-npm run pack                      # builds release\win-unpacked
-.\release\win-unpacked\Facet.exe
+```bash
+npm run dev:desktop               # launches the native Rust/Tauri app with UI live reload
+npm run pack                      # builds target/release/Facet (or Facet.exe) without installer
 ```
 
-Ship the whole `win-unpacked` folder, not just the executable.
+- **Windows:** `.\target\release\Facet.exe`
+- **Linux:** `./target/release/Facet`
 
 </details>
 
@@ -87,13 +90,13 @@ A locally built installer has no digital signature, so SmartScreen may show a wa
 <details>
 <summary>Update an installation</summary>
 
-```powershell
+```bash
 git pull --ff-only
 npm ci
 npm run dist
 ```
 
-Close Facet and install over the old version. Profiles and settings live in `%APPDATA%\Facet` and are kept.
+Close Facet and install over the old version. Profiles, keys and settings live in `%APPDATA%\Facet` (Windows) or `~/.config/Facet` (Linux) and are kept.
 
 </details>
 
@@ -127,7 +130,7 @@ Everything a profile needs to look like a different computer, organized in a sin
         <img alt="Bulk creation dialog preparing 25 iPhone profiles with the same prefix" src="docs/images/bulk-light.png" width="100%">
       </picture>
       <br><b>Bulk creation</b>
-      <br>Up to 500 profiles at once, with system, browser, group, tags and proxy, and a different device for each phone.
+      <br>Up to 500 profiles at once, with system, group, tags and proxy, and a different device for each phone.
     </td>
     <td width="50%" valign="top">
       <picture>
@@ -135,79 +138,76 @@ Everything a profile needs to look like a different computer, organized in a sin
         <img alt="Welcome screen with the choice between Portuguese, English and Spanish" src="docs/images/welcome-light.png" width="100%">
       </picture>
       <br><b>Guided first launch</b>
-      <br>Language, light or dark theme and default browser, with the browsers on your computer detected on the spot.
+      <br>Language, light or dark theme and automatic Ungoogled Chromium download with SHA-256 verification.
     </td>
   </tr>
 </table>
 
-| Area                    | What you get                                                                                                                                                              |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Profiles**            | Its own folder for each profile, many open at once, groups, tags, notes, colors, search, filters, bulk selection, cloning and a trash bin.                                |
-| **Browsers**            | Ungoogled Chromium bundled as the default; Chrome, Brave and Opera detected automatically. Each profile can use a different browser.                                      |
-| **Proxies**             | A local proxy forwards to the authenticated proxy. Assign, swap or remove in bulk, with a prompt to restart open profiles.                                                |
-| **IP protection**       | Refuses to open a profile if its proxy exits through your real IP. WebRTC goes through the proxy only by default.                                                         |
-| **Extensions**          | `.zip`, `.crx`, unpacked folder or Chrome Web Store link. Mark defaults for new profiles and configure them on first launch.                                              |
-| **Facet extension**     | Ad and tracker blocking with the uBlock Origin lists, less wasted resources and an indicator with IP, speed and proxy usage.                                              |
-| **Cookies and bundles** | Import and export cookies as JSON or Netscape. Move profiles to another machine in bundles with an optional password.                                                     |
-| **Backup**              | Manual or scheduled backups, restore with a copy of the previous state, and moving the profiles folder.                                                                   |
-| **Interface**           | Portuguese, English and Spanish, light or dark theme, and shortcuts such as <kbd>Ctrl</kbd>+<kbd>N</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> and <kbd>?</kbd>. |
+| Area                              | What you get                                                                                                                                                              |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Native Rust + Tauri v2 engine** | Instant boot, zero Electron/Node.js in the backend, zero-copy Tokio local proxy, parallel ZIP (`rayon`), and native SQLite (`rusqlite`).                                  |
+| **Profiles**                      | Its own folder for each profile, many open at once, groups, tags, notes, colors, search, filters, bulk selection, cloning and a trash bin.                                |
+| **Exclusive browser**             | **Ungoogled Chromium** downloaded on first launch and updated in the background with SHA-256 verification (with a manual path override).                                  |
+| **Proxies**                       | Zero-copy Tokio local forwarder (`copy_bidirectional`) for authenticated HTTP, HTTPS (`rustls`) and SOCKS5. Assign, swap or remove in bulk.                               |
+| **IP protection**                 | Refuses to open a profile if its proxy exits through your real IP. WebRTC goes through the proxy only by default.                                                         |
+| **Cloud Profiles (optional)**     | S3-compatible sync (**Cloudflare R2, AWS S3, Backblaze B2, MinIO, Supabase**) with end-to-end AES-256-GCM encryption, deduplication and Windows ↔ Linux portability; 100% local when disabled. |
+| **Extensions**                    | `.zip`, `.crx`, unpacked folder or Chrome Web Store link. Mark defaults for new profiles and configure them on first launch.                                              |
+| **Facet extension**               | Ad and tracker blocking with the uBlock Origin lists, less wasted resources and an indicator with IP, speed and proxy usage.                                              |
+| **Cookies, bundles and backup**   | JSON/Netscape cookies, `FACETENC1` bundles (`scrypt` + AES-256-GCM), manual or scheduled parallel-ZIP backups and moving the profiles folder.                             |
+| **Interface**                     | Portuguese, English and Spanish, light or dark theme, and shortcuts such as <kbd>Ctrl</kbd>+<kbd>N</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> and <kbd>?</kbd>. |
 
 ## Browsers
 
-| Browser                | How it gets to Facet                | Extensions                      |
-| ---------------------- | ----------------------------------- | ------------------------------- |
-| **Ungoogled Chromium** | Bundled with the installer; default | Loaded when the profile opens   |
-| **Google Chrome**      | Detected when installed             | Through Chrome's debugging pipe |
-| **Brave**              | Detected when installed             | Loaded when the profile opens   |
-| **Opera**              | Detected when installed             | Loaded when the profile opens   |
+| Browser                | How it gets to Facet                                                       | Extensions                    |
+| ---------------------- | -------------------------------------------------------------------------- | ----------------------------- |
+| **Ungoogled Chromium** | Auto-download and background updates (6h) with SHA-256; manual path option | Loaded when the profile opens |
 
-Your personal browser profiles are never used: Facet opens each profile in a folder of its own. The default browser applies to new profiles, and each profile can pick another one when created.
+Facet exclusively uses **Ungoogled Chromium**, ensuring compatibility with native noise flags, isolated sessions, and zero Google background services. Your personal browser profiles are never touched: each profile opens in its own folder.
 
 <details>
 <summary>Emulation limits</summary>
 
-- The emulated iPhone runs on Chromium, not Safari. Sites that probe the engine in depth may notice, and fonts stay the Windows ones.
+- The emulated iPhone runs on Chromium, not Safari. Sites that probe the engine in depth may notice, and system fonts remain those of Windows or Linux.
 - No fingerprint setting guarantees anonymity or an identity indistinguishable from a real device.
-- Switching the browser of a profile that has been used may lose logins and cookies. To keep the original environment, create another profile instead.
-- In Chrome, profiles with extensions close if Facet crashes, because they depend on the debugging pipe.
-- The bundled Ungoogled Chromium has a fixed version and is only updated with a new Facet release.
-- Opera GX is not supported.
+- Automatic Ungoogled Chromium updates can be disabled in **Settings → Browser** if you want to pin a specific version.
 
 </details>
 
 ## Privacy
 
-- No account and no cloud: profiles, proxies and settings stay in `%APPDATA%\Facet`, on your computer.
-- Facet has no telemetry and sends no usage data to third parties.
-- Proxy passwords and IP-change URLs are encrypted by the system vault (Electron `safeStorage`).
-- Each profile keeps cookies, cache and site data in a separate folder.
-- IP and location checks of a proxy go through the proxy itself. The leak protection compares the exit IP with your real IP.
-- The extension indicator queries Cloudflare to show IP and speed. Electron, Ungoogled Chromium and Chrome Web Store downloads come from their official sources.
-- Exported cookies and backups grant access to accounts: keep them somewhere private.
+- **100% local by default:** profiles, proxies and settings stay on your computer (`%APPDATA%\Facet` on Windows; `~/.config/Facet` on Linux), with no required account and no telemetry.
+- **Optional S3 Cloud Sync:** when enabled by you, profiles are uploaded only to your own S3-compatible bucket (R2, AWS, B2, MinIO, Supabase), with optional client-side **AES-256-GCM** end-to-end encryption before upload.
+- **Native system vault:** proxy passwords, IP-rotation URLs and S3/E2E keys are encrypted with DPAPI on Windows and `AES-256-GCM` (`secret-tool` / local `0600` key) on Linux.
+- **Per-profile isolation:** each profile keeps cookies, cache and site data in a separate folder.
+- **Network protection:** IP and location checks of a proxy go through the proxy itself, and leak protection compares the exit IP with your real IP.
+- **Official sources:** the extension indicator queries Cloudflare for IP/speed; Ungoogled Chromium is downloaded from official GitHub releases with mandatory SHA-256 verification.
+- **Handle exports carefully:** exported cookies and backups grant access to accounts; keep them private or protect bundles with a strong password (`FACETENC1`).
 
 ## Development
 
-| Command               | Purpose                                             |
-| --------------------- | --------------------------------------------------- |
-| `npm run dev`         | Open the app with live reload                       |
-| `npm run typecheck`   | Check TypeScript types                              |
-| `npm run lint`        | Run ESLint                                          |
-| `npm test`            | Unit and integration tests, including real browsers |
-| `npm run test:e2e`    | Test the interface in Electron with isolated data   |
-| `npm run docs:images` | Regenerate the README images with fictitious data   |
-| `npm run pack`        | Build the Windows executable folder                 |
-| `npm run dist`        | Build the NSIS installer                            |
+| Command                    | Purpose                                                              |
+| -------------------------- | -------------------------------------------------------------------- |
+| `npm run dev:desktop`      | Open the native app (Rust + Tauri v2) with UI live reload            |
+| `npm run typecheck`        | Check TypeScript types                                               |
+| `npm run lint`             | Run ESLint                                                           |
+| `npm test`                 | Unit and integration tests                                           |
+| `npm run test:e2e`         | Test the interface with Playwright and `facet-test-server`           |
+| `npm run docs:images`      | Regenerate the README images with fictitious data                    |
+| `npm run build`            | Build frontend and Tauri release binary                              |
+| `npm run pack`             | Build the executable binary without an installer                     |
+| `npm run dist`             | Build the NSIS installer (Windows) or `.deb`/`.AppImage` (Linux)     |
+| `cargo test -p facet-core` | Run the Rust unit and integration test suite                         |
 
-**Stack:** Electron · React · TypeScript · Vite · Tailwind CSS · shadcn/ui · Zustand · TanStack Table · SQLite with Drizzle · Playwright · Vitest.
+**Stack:** Rust · Tauri v2 · Tokio · SQLite (`rusqlite`) · React · TypeScript · Vite · Tailwind CSS · shadcn/ui · Zustand · TanStack Table · Playwright · Vitest.
 
-Code structure, local data and how the browsers are driven are described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (in Portuguese).
+Code structure, local data and internals are described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (in Portuguese).
 
 ## Contributing
 
-- Report bugs in [Issues](https://github.com/fcltz/Facet/issues) with the Facet version, the Windows version, the browser and the steps to reproduce.
-- Remove passwords, cookies, tokens and personal data from screenshots and logs before sharing.
-- Run `npm run typecheck`, `npm run lint` and `npm run test -- tests/unit` before proposing a change.
-- Keep the texts in Portuguese, English and Spanish: `src/renderer/i18n` and `resources/facet-extension/_locales`.
+- Report bugs in [Issues](https://github.com/fcltz/Facet/issues) with the Facet version, OS (Windows or Linux) and the steps to reproduce.
+- Remove passwords, S3 keys, cookies, tokens and personal data from screenshots and logs before sharing.
+- Run `npm run typecheck`, `npm run lint`, `npm run test -- tests/unit` and `cargo test -p facet-core` before proposing a change.
+- Keep texts in Portuguese, English and Spanish in `src/renderer/i18n` and `resources/facet-extension/_locales`, and keep all three READMEs in sync.
 - AI agents should follow [AGENTS.md](AGENTS.md).
 
 ## License

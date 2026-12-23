@@ -26,17 +26,13 @@ export const MOBILE_OS_LIST = ['android', 'ios'] as const
 export const OS_LIST = [...DESKTOP_OS_LIST, ...MOBILE_OS_LIST] as const
 
 /**
- * Navegadores que abrem os perfis, na ordem da interface. O Ungoogled Chromium vem com o Facet
- * e é o padrão; os outros são os instalados nesta máquina.
+ * Navegador que abre os perfis. O Facet usa exclusivamente o Ungoogled Chromium.
  */
-export const BROWSER_KINDS = ['ungoogled', 'chrome', 'brave', 'opera'] as const
+export const BROWSER_KINDS = ['ungoogled'] as const
 export type BrowserKind = (typeof BROWSER_KINDS)[number]
 export const DEFAULT_BROWSER: BrowserKind = 'ungoogled'
 export const BROWSER_NAMES: Record<BrowserKind, string> = {
   ungoogled: 'Ungoogled Chromium',
-  chrome: 'Google Chrome',
-  brave: 'Brave',
-  opera: 'Opera',
 }
 
 export const THEMES = ['light', 'dark', 'system'] as const

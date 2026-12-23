@@ -6,6 +6,9 @@ release/
 build/facet-win-helper.exe
 # Ungoogled Chromium baixado por scripts/fetch-ungoogled-chromium.mjs
 vendor/
+/target/
+/src-tauri/target/
+/src-tauri/gen/
 
 # testes
 coverage/
@@ -14,6 +17,7 @@ resources/facet-extension/_metadata/
 playwright-report/
 test-results*/
 .tmp*/
+.tmp-*
 
 # editores e sistema
 .vscode/*

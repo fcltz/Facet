@@ -11,6 +11,9 @@ module.exports = defineConfig(
       'out/**',
       'dist/**',
       'release/**',
+      'target/**',
+      'src-tauri/**',
+      'crates/**',
       'node_modules/**',
       'playwright-report/**',
       'test-results/**',
@@ -42,8 +45,6 @@ module.exports = defineConfig(
   },
   {
     files: [
-      'src/main/**/*.ts',
-      'src/preload/**/*.ts',
       'tests/**/*.ts',
       '*.config.{ts,js}',
       'scripts/**/*.mjs',

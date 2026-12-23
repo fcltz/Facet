@@ -1,4 +1,5 @@
-import type { BrowsersInfo } from '../schemas/browser'
+import type { BrowsersInfo, BrowserUpdateStatus } from '../schemas/browser'
+import type { CloudStatus } from '../schemas/cloud'
 import type { CookiesAppliedEvent } from '../schemas/cookies'
 import type { ExtensionSummary } from '../schemas/extension'
 import type { JobProgressEvent } from '../schemas/jobs'
@@ -80,6 +81,8 @@ export interface EventPayloads {
   'settings.changed': AppSettings
   /** Navegadores encontrados ou sondados de novo (início do app, Configurações). */
   'browsers.changed': BrowsersInfo
+  'browser.updateProgress': BrowserUpdateStatus
+  'cloud.changed': CloudStatus
   'jobs.progress': JobProgressEvent
   'cookies.applied': CookiesAppliedEvent
 }

@@ -6,7 +6,6 @@ import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 import { LIMITS } from '@shared/constants'
 import { bulkCreateSchema, launchOptionsSchema, sequentialNames } from '@shared/schemas/profile'
-import { BrowserSelect } from '@renderer/components/common/BrowserBadge'
 import { Field } from '@renderer/components/common/Field'
 import { hostOs, OsSegmented } from '@renderer/components/common/OsBadge'
 import { GroupSelect, ProxySelect, TagPicker } from '@renderer/components/common/pickers'
@@ -117,21 +116,6 @@ function BulkCreateForm({ onDone }: { onDone: () => void }) {
           />
         </Field>
       </div>
-
-      <Field label={t('general.browser')} htmlFor="bulk-browser">
-        <Controller
-          control={form.control}
-          name="browser"
-          render={({ field }) => (
-            <BrowserSelect
-              id="bulk-browser"
-              testId="bulk-browser"
-              value={field.value ?? defaultBrowser}
-              onChange={field.onChange}
-            />
-          )}
-        />
-      </Field>
 
       <Field label={t('bulkCreate.os')}>
         <Controller
